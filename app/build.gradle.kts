@@ -21,8 +21,28 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+
+    // 两个环境各出一个包：一次编译同时产出 dev（测试站）/ prod（正式站）两个 APK
+    flavorDimensions += "env"
+    productFlavors {
+        create("dev") {
+            dimension = "env"
+            applicationIdSuffix = ".dev"
+            versionNameSuffix = "-dev"
+            buildConfigField("String", "BUILD_ENV", "\"dev\"")
+            manifestPlaceholders["appName"] = "极安·测试"
+            resValue("string", "env_label", "测试环境")
+        }
+        create("prod") {
+            dimension = "env"
+            buildConfigField("String", "BUILD_ENV", "\"prod\"")
+            manifestPlaceholders["appName"] = "极安"
+            resValue("string", "env_label", "正式环境")
+        }
+    }
+
     buildFeatures {
-        // EnvConfig 用 BuildConfig.DEBUG 区分测试/正式环境
+        // EnvConfig 用 BuildConfig.BUILD_ENV 区分测试/正式环境
         buildConfig = true
     }
     compileOptions {

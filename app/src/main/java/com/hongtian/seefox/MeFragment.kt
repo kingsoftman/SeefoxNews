@@ -141,7 +141,7 @@ class MeFragment : Fragment() {
         val version = try {
             requireContext().packageManager.getPackageInfo(requireContext().packageName, 0).versionName
         } catch (e: Exception) { "1.0" }
-        val envLabel = if (EnvConfig.isTest) "测试环境" else "正式环境"
+        val envLabel = getString(R.string.env_label)
         AlertDialog.Builder(requireContext())
             .setTitle("关于极安")
             .setMessage(
