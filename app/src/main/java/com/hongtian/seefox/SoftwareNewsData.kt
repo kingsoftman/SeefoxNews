@@ -227,6 +227,11 @@ object SoftwareNewsData {
         return articleMap[id]
     }
 
+    // 按标题查文章，收藏/历史/评论都用标题做稳定键
+    fun getArticleByTitle(title: String): SoftwareArticle? {
+        return (latestArticles + hotArticles).firstOrNull { it.title == title }
+    }
+
     // 记录文章点击次数，热点条自动按点击数排序
     fun recordArticleClick(articleId: Int) {
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -1,24 +1,53 @@
 package com.hongtian.seefox
 
+import android.content.Intent
 import android.os.Bundle
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class SoftwareDetailActivity : AppCompatActivity() {
+
+    private lateinit var db: DBHelper
+    private var article: SoftwareArticle? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 完全使用系统默认界面，不做任何全屏/隐藏状态栏操作
         setContentView(R.layout.activity_software_detail)
+        db = DBHelper.getInstance(this)
 
         findViewById<TextView>(R.id.backBtn).setOnClickListener { finish() }
-        // 优先用列表页直接传过来的文章内容，绝对不会文不对题
+
+        // 优先用列表页直接传过来的文章内容，绝对不会文不对题；
+        // 只传了 id 时回落到数据层查，避免出现空白详情页
         val directTitle = intent.getStringExtra("title") ?: ""
         val directCategory = intent.getStringExtra("category") ?: ""
         val directDate = intent.getStringExtra("date") ?: ""
         val directHtml = intent.getStringExtra("html") ?: ""
+
+        val resolved = when {
+            directHtml.isNotEmpty() -> SoftwareArticle(
+                id = intent.getIntExtra("article_id", -1),
+                title = directTitle,
+                category = directCategory.ifEmpty { "资讯" },
+                date = directDate,
+                excerpt = "",
+                coverSeed = "",
+                cover = intent.getStringExtra("cover") ?: "",
+                htmlContent = directHtml
+            )
+            else -> SoftwareNewsData.getArticleById(intent.getIntExtra("article_id", -1))
+                ?: SoftwareNewsData.getArticleByTitle(directTitle)
+        }
+        article = resolved?.let { a ->
+            if (a.cover.isEmpty()) {
+                val fromData = SoftwareNewsData.getArticleByTitle(a.title)
+                if (fromData != null) a.copy(cover = fromData.cover, id = if (a.id > 0) a.id else fromData.id) else a
+            } else a
+        }
 
         val webView = findViewById<WebView>(R.id.webContent)
         webView.settings.apply {
@@ -120,9 +149,66 @@ class SoftwareDetailActivity : AppCompatActivity() {
             webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }
 
-        // 优先用列表页直接传过来的文章内容，绝对不会文不对题
-        if (directHtml.isNotEmpty()) {
-            renderHtml(directTitle, directCategory, directDate, directHtml)
+        val shown = article
+        if (shown != null) {
+            renderHtml(shown.title, shown.category, shown.date, shown.htmlContent)
+            // 打开就算浏览过，供「我的 - 浏览历史」使用
+            db.recordHistory(shown)
+            // 点进来也算一次热度
+            SoftwareNewsData.recordArticleClick(shown.id)
+        } else {
+            renderHtml(directTitle.ifEmpty { "文章详情" }, directCategory, directDate, directHtml)
+        }
+
+        setupActions()
+    }
+
+    private fun setupActions() {
+        val a = article
+        val title = a?.title ?: intent.getStringExtra("title") ?: ""
+        val favIcon = findViewById<TextView>(R.id.favIcon)
+        val favLabel = findViewById<TextView>(R.id.favLabel)
+        val commentLabel = findViewById<TextView>(R.id.commentLabel)
+
+        fun refreshFav() {
+            if (title.isEmpty()) return
+            val fav = db.isFavorite(title)
+            favIcon.text = if (fav) "★" else "☆"
+            favLabel.text = if (fav) " 已收藏" else " 收藏"
+            findViewById<TextView>(R.id.btnFav).text = if (fav) "★" else "☆"
+        }
+        refreshFav()
+
+        fun toggleFav() {
+            if (a == null || title.isEmpty()) {
+                Toast.makeText(this, "文章数据还没加载好", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val added = db.toggleFavorite(a)
+            refreshFav()
+            Toast.makeText(this, if (added) "已加入收藏" else "已取消收藏", Toast.LENGTH_SHORT).show()
+            // 收藏变动后同步一份到站点后台（离线时不影响本地状态）
+            if (added) ApiClient.syncFavorites(this, db.getFavorites())
+        }
+
+        findViewById<TextView>(R.id.btnFav).setOnClickListener { toggleFav() }
+        findViewById<android.view.View>(R.id.btnFavorite).setOnClickListener { toggleFav() }
+        findViewById<android.view.View>(R.id.btnComment).setOnClickListener {
+            if (title.isEmpty()) return@setOnClickListener
+            startActivity(Intent(this, CommentsActivity::class.java).putExtra("title", title))
+        }
+
+        val count = if (title.isEmpty()) 0 else db.getComments(title).size
+        commentLabel.text = if (count > 0) "评论 $count" else "评论"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从评论页回来刷新评论数
+        val title = article?.title ?: intent.getStringExtra("title") ?: ""
+        if (title.isNotEmpty()) {
+            val count = db.getComments(title).size
+            findViewById<TextView>(R.id.commentLabel)?.text = if (count > 0) "评论 $count" else "评论"
         }
     }
 }

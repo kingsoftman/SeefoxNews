@@ -25,6 +25,9 @@ class SeefoxApp : Application() {
     }
 
     private fun scheduleNewsCheck(ctx: Context) {
+        // 用户在「设置」里关掉通知后，这里不再排任务
+        val prefs = ctx.getSharedPreferences("seefox_prefs", Context.MODE_PRIVATE)
+        if (prefs.getString("notify_enabled", "1") != "1") return
         try {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
