@@ -18,11 +18,15 @@ data class SoftwareArticle(
 )
 
 object SoftwareNewsData {
-    // 软件专区数据源：站点「应用推荐」栏目（seemoon.eu.org 与 seesun.eu.org 为同一站点）
+    // 主域 seemoon 与备域 seesun 指向同一站点、同一份内容；任一域名挂掉自动切另一个
     private const val HOT_DATA_URL = "https://seemoon.eu.org/news.json"
-    private const val SOURCE_SITE_NAME = "seemoon.eu.org"
+    private const val HOT_BACKUP_URL = "https://seesun.eu.org/news.json"
     private const val HOT_CATEGORY = "应用推荐"
-    private const val LATEST_DATA_URL = "https://seesun.eu.org/news.json"
+    private const val LATEST_DATA_URL = "https://seemoon.eu.org/news.json"
+    private const val LATEST_BACKUP_URL = "https://seesun.eu.org/news.json"
+    // 接口里的封面图域名同步换成存活域名，见 parseArticleArray
+    private const val DEAD_COVER_HOST = "seesun.eu.org"
+    private const val LIVE_COVER_HOST = "seemoon.eu.org"
     private const val PREFS_NAME = "news_cache"
     private const val KEY_HOT_CACHE = "software_articles_json"
     private const val KEY_LEGACY_HOT_CACHE = "hot_articles_json"
@@ -76,6 +80,10 @@ object SoftwareNewsData {
         for (i in 0 until articlesArray.length()) {
             val item = articlesArray.getJSONObject(i)
             if (onlyCat != null && item.optString("category", "") != onlyCat) continue
+            // 站点接口里封面域名可能指向已挂的域名，统一换到存活域名，否则整屏都是灰块
+            val rawCover = item.optString("cover", "")
+            val cover = if (rawCover.contains(DEAD_COVER_HOST))
+                rawCover.replace(DEAD_COVER_HOST, LIVE_COVER_HOST) else rawCover
             val article = SoftwareArticle(
                 id = idOffset + item.getInt("id"),
                 title = item.getString("title"),
@@ -83,7 +91,7 @@ object SoftwareNewsData {
                 date = item.optString("date", ""),
                 excerpt = item.optString("excerpt", ""),
                 coverSeed = item.optString("coverSeed", "default"),
-                cover = item.optString("cover", ""),
+                cover = cover,
                 htmlContent = item.optString("htmlContent", "")
             )
             list.add(article)
@@ -97,54 +105,61 @@ object SoftwareNewsData {
         prefs.edit().putString(key, jsonText).apply()
     }
 
+    // 统一抓取：非 200、空响应、超时、返回 HTML/纯文本错误页（如 530 upstream connect error）
+    // 一律返回 null，交给备用域名重试，避免把错误正文当 JSON 解析
+    private fun fetchJson(urlText: String): String? {
+        return try {
+            val conn = URL(urlText).openConnection() as HttpURLConnection
+            conn.connectTimeout = 2000
+            conn.readTimeout = 3000
+            conn.requestMethod = "GET"
+            val code = conn.responseCode
+            val body = if (code == 200) {
+                // 让系统自动处理gzip，不手动解压，避免重复解压拖慢速度
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else null
+            conn.disconnect()
+            if (body != null && body.trimStart().startsWith("{")) body else null
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     fun loadHotArticles(callback: (() -> Unit)? = null) {
         Thread {
+            // 主域拿不到就换备域；两个都失败则保留旧数据，不清空列表
+            val jsonText = fetchJson(HOT_DATA_URL) ?: fetchJson(HOT_BACKUP_URL)
             try {
-                val url = URL(HOT_DATA_URL)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 2000
-                conn.readTimeout = 3000
-                conn.requestMethod = "GET"
-                // 让系统自动处理gzip，不手动解压，避免重复解压拖慢速度
-                val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-
-                val jsonObj = JSONObject(jsonText)
-                // 只保留「应用推荐」栏目，id 加偏移与最新发布区分
-                val list = parseArticleArray(jsonObj.getJSONArray("articles"), HOT_ID_OFFSET, HOT_CATEGORY).toMutableList()
-                hotArticles = list
-                saveArticlesToPrefs(KEY_HOT_CACHE, jsonText)
-
-                android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
+                if (jsonText != null) {
+                    val jsonObj = JSONObject(jsonText)
+                    // 只保留「应用推荐」栏目，id 加偏移与最新发布区分
+                    hotArticles = parseArticleArray(
+                        jsonObj.getJSONArray("articles"), HOT_ID_OFFSET, HOT_CATEGORY
+                    ).toMutableList()
+                    saveArticlesToPrefs(KEY_HOT_CACHE, jsonText)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
-                android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
             }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
         }.start()
     }
 
     fun loadLatestArticles(callback: (() -> Unit)? = null) {
         Thread {
+            val jsonText = fetchJson(LATEST_DATA_URL) ?: fetchJson(LATEST_BACKUP_URL)
             try {
-                val url = URL(LATEST_DATA_URL)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 2000
-                conn.readTimeout = 3000
-                conn.requestMethod = "GET"
-                // 让系统自动处理gzip，不手动解压，避免重复解压拖慢速度
-                val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
-                conn.disconnect()
-
-                val jsonObj = JSONObject(jsonText)
-                val list = parseArticleArray(jsonObj.getJSONArray("articles"), LATEST_ID_OFFSET, null).toMutableList()
-                latestArticles = list
-                saveArticlesToPrefs(KEY_LATEST_CACHE, jsonText)
-
-                android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
+                if (jsonText != null) {
+                    val jsonObj = JSONObject(jsonText)
+                    latestArticles = parseArticleArray(
+                        jsonObj.getJSONArray("articles"), LATEST_ID_OFFSET, null
+                    ).toMutableList()
+                    saveArticlesToPrefs(KEY_LATEST_CACHE, jsonText)
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
-                android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
             }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { callback?.invoke() }
         }.start()
     }
 

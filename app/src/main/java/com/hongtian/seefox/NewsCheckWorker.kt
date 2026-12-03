@@ -8,7 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 定时检查 seesun 站点是否有新文章，有则发状态栏图文通知
+ * 定时检查站点是否有新文章，有则发状态栏图文通知
+ * 主域 seemoon、备域 seesun 互为备份，任一可用即可
  */
 class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
 
@@ -23,7 +24,10 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
     )
 
     companion object {
-        private const val LATEST_URL = "https://seesun.eu.org/news.json"
+        private const val LATEST_URL = "https://seemoon.eu.org/news.json"
+        private const val LATEST_BACKUP_URL = "https://seesun.eu.org/news.json"
+        private const val DEAD_COVER_HOST = "seesun.eu.org"
+        private const val LIVE_COVER_HOST = "seemoon.eu.org"
         private const val PREFS = "seefox_prefs"
         private const val KEY_LAST_ID = "last_notified_article_id"
     }
@@ -33,6 +37,7 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
             val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val list = fetchArticles()
             android.util.Log.i("SeefoxWorker", "fetched=${list.size}")
+            // 两个域名都没拿到数据就安静收工，不写基线，等下次再试
             if (list.isEmpty()) return Result.success()
 
             val maxId = list.maxOf { it.id }
@@ -62,18 +67,17 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
     }
 
     private fun fetchArticles(): List<SimpleArticle> {
-        val conn = (URL(LATEST_URL).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 5000
-            readTimeout = 8000
-        }
-        val jsonText = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
+        // 主域拿不到就换备域，两个都失败返回空列表
+        val jsonText = fetchJson(LATEST_URL) ?: fetchJson(LATEST_BACKUP_URL) ?: return emptyList()
 
         val arr = JSONObject(jsonText).getJSONArray("articles")
         val list = mutableListOf<SimpleArticle>()
         for (i in 0 until arr.length()) {
             val item = arr.getJSONObject(i)
+            // 封面域名同步换成存活域名，否则通知大图拉不到
+            val rawCover = item.optString("cover", "")
+            val cover = if (rawCover.contains(DEAD_COVER_HOST))
+                rawCover.replace(DEAD_COVER_HOST, LIVE_COVER_HOST) else rawCover
             list.add(
                 SimpleArticle(
                     id = item.getInt("id"),
@@ -81,11 +85,29 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
                     category = item.optString("category", "资讯"),
                     date = item.optString("date", ""),
                     excerpt = item.optString("excerpt", ""),
-                    cover = item.optString("cover", ""),
+                    cover = cover,
                     html = item.optString("htmlContent", "")
                 )
             )
         }
         return list
+    }
+
+    // 返回 null 表示这次没拿到可用内容（超时/非 200/纯文本错误页）
+    private fun fetchJson(urlText: String): String? {
+        return try {
+            val conn = (URL(urlText).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 8000
+            }
+            val code = conn.responseCode
+            val body = if (code == 200) conn.inputStream.bufferedReader().use { it.readText() } else null
+            conn.disconnect()
+            if (body != null && body.trimStart().startsWith("{")) body else null
+        } catch (e: Exception) {
+            android.util.Log.w("SeefoxWorker", "fetch failed: $urlText", e)
+            null
+        }
     }
 }
