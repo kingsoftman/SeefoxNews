@@ -51,25 +51,27 @@ object SoftwareNewsData {
     // 初始化，在SplashActivity调用
     fun init(context: Context) {
         appContext = context.applicationContext
-        // 冷启动先读本地缓存，立刻赋值，不等待网络
-        hotArticles = parseArticlesFromCache(KEY_HOT_CACHE, HOT_ID_OFFSET, HOT_CATEGORY)
-        latestArticles = parseArticlesFromCache(KEY_LATEST_CACHE, LATEST_ID_OFFSET, null)
+        // 两个源拿的是同一份 news.json，缓存只读一次、JSON 只解析一次，冷启动少一半解析开销
+        val cached = readCache(KEY_LATEST_CACHE).ifEmpty { readCache(KEY_HOT_CACHE) }
+        if (cached.isNotEmpty()) {
+            try {
+                val articles = JSONObject(cached).getJSONArray("articles")
+                latestArticles = parseArticleArray(articles, LATEST_ID_OFFSET, null)
+                hotArticles = parseArticleArray(articles, HOT_ID_OFFSET, HOT_CATEGORY)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                latestArticles = emptyList()
+                hotArticles = emptyList()
+            }
+            // 缓存已经落到文件里，把旧版塞在 SharedPreferences 里的大字符串清掉，别拖慢每次启动的 XML 解析
+            appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .remove(KEY_LATEST_CACHE).remove(KEY_HOT_CACHE).apply()
+        }
         // 清掉旧版 github.io 静态源缓存，避免首屏显示过期内容
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().remove(KEY_LEGACY_HOT_CACHE).apply()
         (hotArticles + latestArticles).forEach {
             articleMap[it.id] = it
-        }
-    }
-
-    private fun parseArticlesFromCache(key: String, idOffset: Int, onlyCat: String?): List<SoftwareArticle> {
-        return try {
-            val cached = readCache(key)
-            if (cached.isEmpty()) return emptyList()
-            val jsonObj = JSONObject(cached)
-            parseArticleArray(jsonObj.getJSONArray("articles"), idOffset, onlyCat)
-        } catch (e: Exception) {
-            emptyList()
         }
     }
 
@@ -132,6 +134,15 @@ object SoftwareNewsData {
         }
     }
 
+    // 两路数据内容完全一样，一次刷新只落盘一次，省掉一遍 800KB 写盘
+    @Volatile
+    private var diskJson: String? = null
+    private fun writeCacheOnce(jsonText: String) {
+        if (jsonText == diskJson) return
+        writeCache(KEY_LATEST_CACHE, jsonText)
+        diskJson = jsonText
+    }
+
     // 统一抓取：非 200、空响应、超时、返回 HTML/纯文本错误页（如 530 upstream connect error）
     // 一律返回 null，交给备用域名重试，避免把错误正文当 JSON 解析
     private val fetchLock = Any()
@@ -185,7 +196,7 @@ object SoftwareNewsData {
                     hotArticles = parseArticleArray(
                         jsonObj.getJSONArray("articles"), HOT_ID_OFFSET, HOT_CATEGORY
                     ).toMutableList()
-                    writeCache(KEY_HOT_CACHE, jsonText)
+                    writeCacheOnce(jsonText)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -203,7 +214,7 @@ object SoftwareNewsData {
                     latestArticles = parseArticleArray(
                         jsonObj.getJSONArray("articles"), LATEST_ID_OFFSET, null
                     ).toMutableList()
-                    writeCache(KEY_LATEST_CACHE, jsonText)
+                    writeCacheOnce(jsonText)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
