@@ -17,8 +17,7 @@ import java.net.URL
  * 主域挂掉自动切备域，两域都失败时返回 false，调用方走本地暂存。
  */
 object ApiClient {
-    private const val HOST_MAIN = "https://seemoon.eu.org"
-    private const val HOST_BACKUP = "https://seesun.eu.org"
+    private val hosts: List<String> get() = listOf(EnvConfig.host)
     private val main = Handler(Looper.getMainLooper())
 
     fun deviceId(ctx: Context): String = try {
@@ -28,7 +27,7 @@ object ApiClient {
     }
 
     private fun post(path: String, body: JSONObject): Boolean {
-        for (host in listOf(HOST_MAIN, HOST_BACKUP)) {
+        for (host in hosts) {
             try {
                 val conn = URL("$host$path").openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"

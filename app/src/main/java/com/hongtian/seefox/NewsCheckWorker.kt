@@ -9,7 +9,7 @@ import java.net.URL
 
 /**
  * 定时检查站点是否有新文章，有则发状态栏图文通知
- * 主域 seemoon、备域 seesun 互为备份，任一可用即可
+ * 数据源跟随 EnvConfig：测试 seesun、正式 seemoon
  */
 class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
 
@@ -24,10 +24,9 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
     )
 
     companion object {
-        private const val LATEST_URL = "https://seemoon.eu.org/news.json"
-        private const val LATEST_BACKUP_URL = "https://seesun.eu.org/news.json"
-        private const val DEAD_COVER_HOST = "seesun.eu.org"
-        private const val LIVE_COVER_HOST = "seemoon.eu.org"
+        private val LATEST_URL get() = EnvConfig.newsJson
+        private val DEAD_COVER_HOST get() = EnvConfig.otherHostName
+        private val LIVE_COVER_HOST get() = EnvConfig.hostName
         private const val PREFS = "seefox_prefs"
         private const val KEY_LAST_ID = "last_notified_article_id"
     }
@@ -67,8 +66,8 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
     }
 
     private fun fetchArticles(): List<SimpleArticle> {
-        // 主域拿不到就换备域，两个都失败返回空列表
-        val jsonText = fetchJson(LATEST_URL) ?: fetchJson(LATEST_BACKUP_URL) ?: return emptyList()
+        // 只取当前环境域名，取不到就返回空列表，等下次再试
+        val jsonText = fetchJson(LATEST_URL) ?: return emptyList()
 
         val arr = JSONObject(jsonText).getJSONArray("articles")
         val list = mutableListOf<SimpleArticle>()

@@ -141,13 +141,14 @@ class MeFragment : Fragment() {
         val version = try {
             requireContext().packageManager.getPackageInfo(requireContext().packageName, 0).versionName
         } catch (e: Exception) { "1.0" }
+        val envLabel = if (EnvConfig.isTest) "测试环境" else "正式环境"
         AlertDialog.Builder(requireContext())
             .setTitle("关于极安")
             .setMessage(
-                "极安 v$version\n\n" +
+                "极安 v$version（$envLabel）\n\n" +
                 "一个只做刷机与搞机资讯的轻量客户端。\n" +
                 "数据来自自建站点，收藏、历史、评论全部保存在手机本地。\n\n" +
-                "站点：seemoon.eu.org\n" +
+                "站点：${EnvConfig.hostName}\n" +
                 "开源：github.com/kingsoftman/SeefoxNews"
             )
             .setPositiveButton("知道了", null)

@@ -18,15 +18,15 @@ data class SoftwareArticle(
 )
 
 object SoftwareNewsData {
-    // 主域 seemoon 与备域 seesun 指向同一站点、同一份内容；任一域名挂掉自动切另一个
-    private const val HOT_DATA_URL = "https://seemoon.eu.org/news.json"
-    private const val HOT_BACKUP_URL = "https://seesun.eu.org/news.json"
+    // 环境固定：测试用 seesun，正式用 seemoon（见 EnvConfig），不跨环境回退
+    private val HOT_DATA_URL = EnvConfig.newsJson
+    private val HOT_BACKUP_URL = EnvConfig.newsJson
     private const val HOT_CATEGORY = "应用推荐"
-    private const val LATEST_DATA_URL = "https://seemoon.eu.org/news.json"
-    private const val LATEST_BACKUP_URL = "https://seesun.eu.org/news.json"
-    // 接口里的封面图域名同步换成存活域名，见 parseArticleArray
-    private const val DEAD_COVER_HOST = "seesun.eu.org"
-    private const val LIVE_COVER_HOST = "seemoon.eu.org"
+    private val LATEST_DATA_URL = EnvConfig.newsJson
+    private val LATEST_BACKUP_URL = EnvConfig.newsJson
+    // 数据里若带另一个环境的域名，统一改写成本环境域名
+    private val DEAD_COVER_HOST = EnvConfig.otherHostName
+    private val LIVE_COVER_HOST = EnvConfig.hostName
     private const val PREFS_NAME = "news_cache"
     private const val KEY_HOT_CACHE = "software_articles_json"
     private const val KEY_LEGACY_HOT_CACHE = "hot_articles_json"
