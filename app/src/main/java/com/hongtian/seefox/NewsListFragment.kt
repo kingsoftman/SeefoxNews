@@ -122,17 +122,9 @@ class NewsListFragment : Fragment() {
         if (cat == 0) {
             // 推荐页：渲染完整双板块列表
             renderHotArticles()
-            // 加载两个数据源预加载封面
-            SoftwareNewsData.loadHotArticles {
-                if (isAdded && !requireActivity().isFinishing) {
-                    renderHotArticles()
-                }
-            }
-            SoftwareNewsData.loadLatestArticles {
-                if (isAdded && !requireActivity().isFinishing) {
-                    renderHotArticles()
-                }
-            }
+            // 两个数据源同时预加载；回调合并成一次渲染，避免同一帧内重建两遍整个列表
+            SoftwareNewsData.loadHotArticles { scheduleRender() }
+            SoftwareNewsData.loadLatestArticles { scheduleRender() }
         } else {
             // 其他分类标签页：只拉对应分类的文章，不显示推荐页内容
             val catApiName = when(cat) {
@@ -160,6 +152,16 @@ class NewsListFragment : Fragment() {
                 adapter.notifyDataSetChanged()
             }
         }
+    }
+
+    // 合并多次数据回调，同一帧只重建一次列表
+    private val renderHandler = Handler(Looper.getMainLooper())
+    private val renderTask = Runnable {
+        if (isAdded && !requireActivity().isFinishing) renderHotArticles()
+    }
+    private fun scheduleRender() {
+        renderHandler.removeCallbacks(renderTask)
+        renderHandler.postDelayed(renderTask, 16)
     }
 
     // 渲染今日热点下面的资讯列表（读旧github.io数据源）
@@ -285,7 +287,8 @@ class NewsListFragment : Fragment() {
                         // 把当前显示的文章存在ViewHolder里，点击的时候直接拿，绝对不会错
                         var currentBannerArticle = bannerList[0]
                         // 先加载第一条的图和标题
-                        Glide.with(requireContext()).load(currentBannerArticle.cover).centerCrop().into(h.img)
+                        Glide.with(requireContext()).load(currentBannerArticle.cover)
+                            .override(900, 450).centerCrop().into(h.img)
                         h.title.text = currentBannerArticle.title
                         // 点击大图直接跳当前显示的文章详情
                         h.itemView.setOnClickListener {
@@ -390,7 +393,8 @@ class NewsListFragment : Fragment() {
                             }
                             override fun onBindViewHolder(h2: RecyclerView.ViewHolder, p: Int) {
                                 val article = bannerList[p]
-                                Glide.with(requireContext()).load(article.cover).centerCrop().into(h2.itemView as ImageView)
+                                Glide.with(requireContext()).load(article.cover)
+                                    .override(900, 450).centerCrop().into(h2.itemView as ImageView)
                                 // 点击Banner直接传对应文章内容
                                 h2.itemView.setOnClickListener {
                                     startActivity(Intent(requireContext(), SoftwareDetailActivity::class.java).apply {
@@ -443,10 +447,13 @@ class NewsListFragment : Fragment() {
                     h.title.text = item.title
                     h.meta.text = item.meta
                     // 优先加载文章真实封面，无封面时用占位图
+                    // 缩略图固定按 240px 解码，避免把原图整张解进内存拖慢首屏
                     if (item.coverUrl.isNotEmpty()) {
-                        Glide.with(requireContext()).load(item.coverUrl).centerCrop().into(h.img)
+                        Glide.with(requireContext()).load(item.coverUrl)
+                            .override(240, 240).centerCrop().into(h.img)
                     } else {
-                        Glide.with(requireContext()).load("https://picsum.photos/seed/${item.seed}/180/180").into(h.img)
+                        Glide.with(requireContext()).load("https://picsum.photos/seed/${item.seed}/180/180")
+                            .override(240, 240).centerCrop().into(h.img)
                     }
                     h.itemView.setOnClickListener {
                         if (item.article != null) {

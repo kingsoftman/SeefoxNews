@@ -52,8 +52,8 @@ object SoftwareNewsData {
     fun init(context: Context) {
         appContext = context.applicationContext
         // 冷启动先读本地缓存，立刻赋值，不等待网络
-        hotArticles = parseArticlesFromPrefs(KEY_HOT_CACHE, HOT_ID_OFFSET, HOT_CATEGORY)
-        latestArticles = parseArticlesFromPrefs(KEY_LATEST_CACHE, LATEST_ID_OFFSET, null)
+        hotArticles = parseArticlesFromCache(KEY_HOT_CACHE, HOT_ID_OFFSET, HOT_CATEGORY)
+        latestArticles = parseArticlesFromCache(KEY_LATEST_CACHE, LATEST_ID_OFFSET, null)
         // 清掉旧版 github.io 静态源缓存，避免首屏显示过期内容
         appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().remove(KEY_LEGACY_HOT_CACHE).apply()
@@ -62,10 +62,9 @@ object SoftwareNewsData {
         }
     }
 
-    private fun parseArticlesFromPrefs(key: String, idOffset: Int, onlyCat: String?): List<SoftwareArticle> {
+    private fun parseArticlesFromCache(key: String, idOffset: Int, onlyCat: String?): List<SoftwareArticle> {
         return try {
-            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val cached = prefs.getString(key, "") ?: ""
+            val cached = readCache(key)
             if (cached.isEmpty()) return emptyList()
             val jsonObj = JSONObject(cached)
             parseArticleArray(jsonObj.getJSONArray("articles"), idOffset, onlyCat)
@@ -103,18 +102,65 @@ object SoftwareNewsData {
         return list
     }
 
-    private fun saveArticlesToPrefs(key: String, jsonText: String) {
+    // 缓存改成写内部文件：800KB 的 JSON 塞进 SharedPreferences 会让冷启动解析 XML 变慢
+    private fun cacheFile(key: String) = java.io.File(appContext.filesDir, "$key.cache")
+
+    private fun readCache(key: String): String {
+        val file = cacheFile(key)
+        if (file.exists() && file.length() > 0) {
+            return try {
+                file.readText()
+            } catch (e: Exception) {
+                ""
+            }
+        }
+        // 兼容旧版本写在 SharedPreferences 里的缓存，读到后迁移到文件并顺手清掉 prefs
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(key, jsonText).apply()
+        val legacy = prefs.getString(key, "") ?: ""
+        if (legacy.isNotEmpty()) {
+            writeCache(key, legacy)
+            prefs.edit().remove(key).apply()
+        }
+        return legacy
+    }
+
+    private fun writeCache(key: String, jsonText: String) {
+        try {
+            cacheFile(key).writeText(jsonText)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     // 统一抓取：非 200、空响应、超时、返回 HTML/纯文本错误页（如 530 upstream connect error）
     // 一律返回 null，交给备用域名重试，避免把错误正文当 JSON 解析
+    private val fetchLock = Any()
+    @Volatile
+    private var lastFetchJson: String? = null
+    @Volatile
+    private var lastFetchAt = 0L
+
     private fun fetchJson(urlText: String): String? {
+        // 最新发布和软件专区指向同一个 news.json，启动时两路并发只真正下载一次，
+        // 后到的一路等锁后在 10 秒内直接复用结果，省掉一次 800KB 流量
+        synchronized(fetchLock) {
+            val cached = lastFetchJson
+            if (cached != null && System.currentTimeMillis() - lastFetchAt < 10_000L) return cached
+            val fetched = fetchJsonRaw(urlText)
+            if (fetched != null) {
+                lastFetchJson = fetched
+                lastFetchAt = System.currentTimeMillis()
+            }
+            return fetched
+        }
+    }
+
+    private fun fetchJsonRaw(urlText: String): String? {
         return try {
             val conn = URL(urlText).openConnection() as HttpURLConnection
-            conn.connectTimeout = 2000
-            conn.readTimeout = 3000
+            // 800KB 的 JSON 在弱网下 3 秒读不完，读超时放宽到 8 秒，避免白白丢一次请求
+            conn.connectTimeout = 4000
+            conn.readTimeout = 8000
             conn.requestMethod = "GET"
             val code = conn.responseCode
             val body = if (code == 200) {
@@ -139,7 +185,7 @@ object SoftwareNewsData {
                     hotArticles = parseArticleArray(
                         jsonObj.getJSONArray("articles"), HOT_ID_OFFSET, HOT_CATEGORY
                     ).toMutableList()
-                    saveArticlesToPrefs(KEY_HOT_CACHE, jsonText)
+                    writeCache(KEY_HOT_CACHE, jsonText)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -157,7 +203,7 @@ object SoftwareNewsData {
                     latestArticles = parseArticleArray(
                         jsonObj.getJSONArray("articles"), LATEST_ID_OFFSET, null
                     ).toMutableList()
-                    saveArticlesToPrefs(KEY_LATEST_CACHE, jsonText)
+                    writeCache(KEY_LATEST_CACHE, jsonText)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
