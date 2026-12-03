@@ -84,6 +84,9 @@ object SoftwareNewsData {
             val rawCover = item.optString("cover", "")
             val cover = if (rawCover.contains(DEAD_COVER_HOST))
                 rawCover.replace(DEAD_COVER_HOST, LIVE_COVER_HOST) else rawCover
+            // 正文 HTML 里的 <img src> 同样全是死域名（553/571 张），详情页 WebView 会整屏图片空白
+            val htmlContent = item.optString("htmlContent", "")
+                .replace(DEAD_COVER_HOST, LIVE_COVER_HOST)
             val article = SoftwareArticle(
                 id = idOffset + item.getInt("id"),
                 title = item.getString("title"),
@@ -92,7 +95,7 @@ object SoftwareNewsData {
                 excerpt = item.optString("excerpt", ""),
                 coverSeed = item.optString("coverSeed", "default"),
                 cover = cover,
-                htmlContent = item.optString("htmlContent", "")
+                htmlContent = htmlContent
             )
             list.add(article)
             articleMap[article.id] = article
