@@ -85,19 +85,48 @@ class MeFragment : Fragment() {
         pullAccount()
     }
 
-    /** 有 token 时刷新账号信息（邀请人数、绑定设备码） */
+    /** 有 token 时刷新账号信息（邀请人数、绑定设备码、昵称头像） */
     private fun pullAccount() {
         val token = prefs.getString("token", "") ?: ""
         if (token.isBlank()) return
         ApiClient.fetchMe(token) { o ->
             if (!isAdded || o == null || o.optInt("ok") != 1) return@fetchMe
+            val uname = o.optString("username")
             prefs.edit()
-                .putString("account_username", o.optString("username"))
+                .putString("account_username", uname)
                 .putString("invite_code", o.optString("invite_code"))
                 .putLong("invite_count", o.optLong("invite_count"))
                 .putString("sync_device_id", o.optString("device_id").ifBlank { null })
                 .apply()
+
+            // 账号（网站会员）资料为准：服务端有昵称/头像就用服务端的
+            var uiChanged = false
+            val nick = o.optString("nickname").trim()
+            if (nick.isNotBlank() && nick != uname) {
+                if (nick != prefs.getString("nickname", "")) {
+                    prefs.edit().putString("nickname", nick).apply()
+                    DBHelper.getInstance(requireContext()).setProfile("nickname", nick)
+                    root?.findViewById<TextView>(R.id.nicknameText)?.text = nick
+                    uiChanged = true
+                }
+            } else {
+                // 服务端还没独立昵称（空或等于用户名）：把本地昵称推上去，两边对齐
+                val local = prefs.getString("nickname", "").orEmpty()
+                if (local.isNotBlank() && local != uname) {
+                    ApiClient.updateAccountProfile(token, local, "")
+                }
+            }
+            val av = o.optString("avatar").trim()
+            if (av.isNotBlank()) {
+                val url = if (av.startsWith("http")) av else EnvConfig.host + "/" + av.trimStart('/')
+                if (url != prefs.getString("avatar_url", "")) {
+                    prefs.edit().putString("avatar_url", url).apply()
+                    DBHelper.getInstance(requireContext()).setProfile("avatar_url", url)
+                    uiChanged = true
+                }
+            }
             refreshAccountUi()
+            if (uiChanged) loadAvatar()
         }
     }
 
@@ -192,7 +221,11 @@ class MeFragment : Fragment() {
             ApiClient.saveProfile(requireContext(), nick, b64) { ok ->
                 if (ok) {
                     val safe = ApiClient.deviceId(requireContext()).replace(Regex("[^A-Za-z0-9_-]"), "")
-                    prefs.edit().putString("avatar_url", "${EnvConfig.host}/avatars/$safe.jpg?v=${System.currentTimeMillis()}").apply()
+                    val url = "${EnvConfig.host}/avatars/$safe.jpg?v=${System.currentTimeMillis()}"
+                    prefs.edit().putString("avatar_url", url).apply()
+                    // 头像地址写回账号，网站会员资料同步换图
+                    val token = prefs.getString("token", "") ?: ""
+                    if (token.isNotBlank()) ApiClient.updateAccountProfile(token, nick, url)
                     loadAvatar()
                 }
             }
@@ -282,6 +315,9 @@ class MeFragment : Fragment() {
                     root?.findViewById<TextView>(R.id.nicknameText)?.text = newName
                     loadAvatar()
                     ApiClient.saveProfile(requireContext(), newName, null)
+                    // 同步到账号（网站会员资料），网站那边昵称一起变
+                    val token = prefs.getString("token", "") ?: ""
+                    if (token.isNotBlank()) ApiClient.updateAccountProfile(token, newName, "")
                     Toast.makeText(context, "昵称修改成功", Toast.LENGTH_SHORT).show()
                 }
             }

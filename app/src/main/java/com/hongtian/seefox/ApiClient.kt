@@ -223,6 +223,21 @@ object ApiClient {
         }.start()
     }
 
+    /** 把昵称/头像回写账号（网站会员资料），App 与站点保持同一份 */
+    fun updateAccountProfile(token: String, nickname: String, avatar: String, cb: ((JSONObject?) -> Unit)? = null) {
+        if (token.isBlank()) return
+        Thread {
+            val body = JSONObject().apply {
+                put("action", "profile")
+                put("token", token)
+                if (nickname.isNotBlank()) put("nickname", nickname)
+                if (avatar.isNotBlank()) put("avatar", avatar)
+            }
+            val o = postJson("/api_auth.php", body)
+            cb?.let { main.post { it(o) } }
+        }.start()
+    }
+
     // ========== 站点公告 ==========
     fun fetchNotices(cb: (JSONArray?) -> Unit) {
         Thread {

@@ -76,9 +76,24 @@ class AuthActivity : AppCompatActivity() {
             .putLong("invite_count", o.optLong("invite_count"))
             .putString("sync_device_id", o.optString("device_id").ifBlank { null })
             .apply()
-        // 登录后把昵称默认同步成用户名（用户自己改过的仍以本地为准）
-        if (prefs.getString("nickname", "").isNullOrBlank()) {
-            prefs.edit().putString("nickname", o.optString("username")).apply()
+        // 账号资料（网站会员）优先：服务端有独立昵称/头像就用它的
+        val uname = o.optString("username")
+        val nick = o.optString("nickname").trim()
+        val avatar = o.optString("avatar").trim()
+        if (nick.isNotBlank() && nick != uname) {
+            prefs.edit().putString("nickname", nick).apply()
+        } else {
+            // 服务端还是默认昵称，把本地昵称推上去
+            val local = prefs.getString("nickname", "").orEmpty()
+            if (local.isNotBlank() && local != uname) {
+                ApiClient.updateAccountProfile(o.optString("token"), local, "")
+            } else if (local.isBlank()) {
+                prefs.edit().putString("nickname", uname).apply()
+            }
+        }
+        if (avatar.isNotBlank()) {
+            val url = if (avatar.startsWith("http")) avatar else EnvConfig.host + "/" + avatar.trimStart('/')
+            prefs.edit().putString("avatar_url", url).apply()
         }
     }
 }
