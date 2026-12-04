@@ -55,4 +55,10 @@ class ArticleListAdapter(
         items.clear()
         notifyDataSetChanged()
     }
+
+    fun submit(list: List<SoftwareArticle>) {
+        items.clear()
+        items.addAll(list)
+        notifyDataSetChanged()
+    }
 }

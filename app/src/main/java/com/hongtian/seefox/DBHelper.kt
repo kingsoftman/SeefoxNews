@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 2) {
+class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 3) {
 
     companion object {
         @Volatile
@@ -25,6 +25,9 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // 只补建缺失的表，绝不 DROP，避免把用户的收藏/评论清掉
         createTables(db)
+        // v3：评论加同步字段（老库需要 ALTER，失败说明已存在）
+        runCatching { db.execSQL("ALTER TABLE comments ADD COLUMN synced INTEGER DEFAULT 0") }
+        runCatching { db.execSQL("ALTER TABLE comments ADD COLUMN remote_id INTEGER DEFAULT 0") }
     }
 
     private fun createTables(db: SQLiteDatabase) {
@@ -49,7 +52,9 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
                 news_title TEXT,
                 content TEXT,
                 username TEXT,
-                created_at INTEGER
+                created_at INTEGER,
+                synced INTEGER DEFAULT 0,
+                remote_id INTEGER DEFAULT 0
             )
         """)
         db.execSQL("""
@@ -100,6 +105,22 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
             )
         """)
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_comments_title ON comments(news_title)")
+        // 轻账号资料（昵称 / 头像 / 设备码），存服务端也能拉回来，换机不丢
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS profile (
+                key TEXT PRIMARY KEY,
+                value TEXT
+            )
+        """)
+        // 下载记录（壁纸 / 图片）
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT,
+                url TEXT,
+                created_at INTEGER
+            )
+        """)
     }
 
     // ========== 评论 ==========
@@ -156,6 +177,82 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     }
 
     fun countComments(): Int = count("comments")
+
+    /** 标记某条本地评论已同步到站点 */
+    fun markCommentSynced(id: Long, remoteId: Long = 0L) {
+        val values = ContentValues().apply {
+            put("synced", 1)
+            put("remote_id", remoteId)
+        }
+        writableDatabase.update("comments", values, "id = ?", arrayOf(id.toString()))
+    }
+
+    /** 还没同步到站点的评论，联网后补传 */
+    fun getUnsyncedComments(): List<Triple<Long, String, String>> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT id, news_title, content FROM comments WHERE COALESCE(synced,0) = 0 ORDER BY created_at ASC", null
+        )
+        val list = mutableListOf<Triple<Long, String, String>>()
+        while (cursor.moveToNext()) {
+            list.add(Triple(cursor.getLong(0), cursor.getString(1) ?: "", cursor.getString(2) ?: ""))
+        }
+        cursor.close()
+        return list
+    }
+
+    // ========== 资料（轻账号） ==========
+    fun setProfile(key: String, value: String) {
+        val values = ContentValues().apply { put("key", key); put("value", value) }
+        writableDatabase.insertWithOnConflict("profile", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getProfile(key: String, default: String = ""): String {
+        val cursor = readableDatabase.rawQuery("SELECT value FROM profile WHERE key = ?", arrayOf(key))
+        val v = if (cursor.moveToFirst()) cursor.getString(0) else default
+        cursor.close()
+        return v ?: default
+    }
+
+    // ========== 下载记录 ==========
+    fun addDownload(title: String, url: String) {
+        val values = ContentValues().apply {
+            put("title", title)
+            put("url", url)
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insert("downloads", null, values)
+    }
+
+    fun getDownloads(): List<Map<String, String>> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT title, url, created_at FROM downloads ORDER BY created_at DESC LIMIT 300", null
+        )
+        val list = mutableListOf<Map<String, String>>()
+        while (cursor.moveToNext()) {
+            list.add(mapOf(
+                "title" to (cursor.getString(0) ?: ""),
+                "url" to (cursor.getString(1) ?: ""),
+                "created_at" to cursor.getLong(2).toString()
+            ))
+        }
+        cursor.close()
+        return list
+    }
+
+    fun countDownloads(): Int = count("downloads")
+
+    // ========== 清空全部本地数据 ==========
+    fun clearAllLocalData() {
+        val db = writableDatabase
+        db.delete("favorites", null, null)
+        db.delete("history", null, null)
+        db.delete("comments", null, null)
+        db.delete("downloads", null, null)
+        db.delete("feedback", null, null)
+        db.delete("news", null, null)
+        db.delete("profile", null, null)
+        db.delete("settings", null, null)
+    }
 
     // ========== 收藏 ==========
     fun isFavorite(title: String): Boolean {

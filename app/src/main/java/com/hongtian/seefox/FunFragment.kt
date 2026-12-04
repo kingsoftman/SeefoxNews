@@ -783,6 +783,7 @@ class FunFragment : Fragment() {
                 )
             val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
             dm.enqueue(request)
+            DBHelper.getInstance(ctx).addDownload("壁纸 ${java.io.File(bigUrl).name}", bigUrl)
             Toast.makeText(ctx, "开始下载，保存到 Pictures/seefox_wallpaper/", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Toast.makeText(requireContext(), "下载失败: ${e.message}", Toast.LENGTH_LONG).show()

@@ -67,6 +67,119 @@ object ApiClient {
         }.start()
     }
 
+    private fun get(path: String): String? {
+        for (host in hosts) {
+            try {
+                val conn = URL("$host$path").openConnection() as HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 5000
+                conn.readTimeout = 8000
+                conn.setRequestProperty("Accept", "application/json")
+                val code = conn.responseCode
+                val text = runCatching {
+                    (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.use { s -> BufferedReader(InputStreamReader(s, "UTF-8")).readText() }
+                }.getOrNull()
+                conn.disconnect()
+                if (!text.isNullOrBlank()) return text
+            } catch (e: Exception) {
+                // 换下一个域名
+            }
+        }
+        return null
+    }
+
+    private fun getJson(path: String): JSONObject? = runCatching {
+        JSONObject(get(path) ?: return null)
+    }.getOrNull()
+
+    private fun postJson(path: String, body: JSONObject): JSONObject? {
+        for (host in hosts) {
+            try {
+                val conn = URL("$host$path").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 5000
+                conn.readTimeout = 10000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
+                val code = conn.responseCode
+                val text = runCatching {
+                    (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.use { s -> BufferedReader(InputStreamReader(s, "UTF-8")).readText() }
+                }.getOrNull()
+                conn.disconnect()
+                if (code in 200..299 && !text.isNullOrBlank() && text.trimStart().startsWith("{")) {
+                    return runCatching { JSONObject(text) }.getOrNull()
+                }
+            } catch (e: Exception) {
+                // 换下一个域名
+            }
+        }
+        return null
+    }
+
+    // ========== 资料同步 ==========
+    /** 拉取服务端资料：{ok, nickname, avatar} */
+    fun fetchProfile(ctx: Context, cb: (String?, String?) -> Unit) {
+        Thread {
+            val o = getJson("/api_profile.php?device_id=" + java.net.URLEncoder.encode(deviceId(ctx), "UTF-8"))
+            val nick = o?.optString("nickname")?.takeIf { it.isNotBlank() }
+            val avatar = o?.optString("avatar")?.takeIf { it.isNotBlank() }
+            main.post { cb(nick, avatar) }
+        }.start()
+    }
+
+    /** 保存昵称/头像到服务端，avatar 为空表示不改头像 */
+    fun saveProfile(ctx: Context, nickname: String, avatarBase64: String?, cb: ((Boolean) -> Unit)? = null) {
+        Thread {
+            val body = JSONObject().apply {
+                put("device_id", deviceId(ctx))
+                put("nickname", nickname)
+                if (!avatarBase64.isNullOrEmpty()) put("avatar", avatarBase64)
+            }
+            val o = postJson("/api_profile.php", body)
+            cb?.let { main.post { it(o?.optInt("ok") == 1) } }
+        }.start()
+    }
+
+    // ========== 收藏拉取 ==========
+    fun fetchFavorites(ctx: Context, cb: (JSONArray?) -> Unit) {
+        Thread {
+            val o = getJson("/api_favorite.php?device_id=" + java.net.URLEncoder.encode(deviceId(ctx), "UTF-8"))
+            main.post { cb(o?.optJSONArray("favorites")) }
+        }.start()
+    }
+
+    // ========== 评论 ==========
+    fun fetchComments(title: String, cb: (JSONArray?) -> Unit) {
+        Thread {
+            val o = getJson("/api_comments.php?title=" + java.net.URLEncoder.encode(title, "UTF-8"))
+            main.post { cb(o?.optJSONArray("comments")) }
+        }.start()
+    }
+
+    fun postComment(ctx: Context, title: String, content: String, nickname: String, cb: (Long) -> Unit) {
+        Thread {
+            val body = JSONObject().apply {
+                put("device_id", deviceId(ctx))
+                put("title", title)
+                put("content", content)
+                put("nickname", nickname)
+            }
+            val o = postJson("/api_comments.php", body)
+            main.post { cb(if (o?.optInt("ok") == 1) o.optLong("id") else 0L) }
+        }.start()
+    }
+
+    // ========== 版本检查 ==========
+    fun fetchVersion(cb: (JSONObject?) -> Unit) {
+        Thread {
+            val o = getJson("/api_version.php")
+            main.post { cb(o) }
+        }.start()
+    }
+
     /** 把本地收藏整份同步到站点（按标题去重，服务端做 upsert） */
     fun syncFavorites(ctx: Context, list: List<SoftwareArticle>, cb: ((Boolean) -> Unit)? = null) {
         if (list.isEmpty()) return

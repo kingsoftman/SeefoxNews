@@ -78,19 +78,56 @@ class CommentsActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val name = getSharedPreferences("seefox_prefs", MODE_PRIVATE).getString("nickname", "小书包") ?: "小书包"
-            DBHelper.getInstance(this).addComment(articleTitle, text, name)
+            val localId = DBHelper.getInstance(this).addComment(articleTitle, text, name)
             input.setText("")
             load()
             Toast.makeText(this, "评论已发布", Toast.LENGTH_SHORT).show()
+            // 同步到站点，失败就留在本地等下次补传
+            ApiClient.postComment(this, articleTitle, text, name) { remoteId ->
+                if (remoteId > 0) {
+                    DBHelper.getInstance(this).markCommentSynced(localId, remoteId)
+                    loadRemote()
+                }
+            }
         }
 
         load()
+        loadRemote()
     }
 
     private fun load() {
         val list = DBHelper.getInstance(this).getComments(articleTitle)
         adapter.submit(list)
         empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+    }
+
+    /** 拉站点上这篇的评论，和本地还没传上去的合并显示 */
+    private fun loadRemote() {
+        ApiClient.fetchComments(articleTitle) { arr ->
+            if (arr == null) return@fetchComments
+            val remote = mutableListOf<Map<String, String>>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                remote.add(mapOf(
+                    "content" to o.optString("content"),
+                    "username" to o.optString("nickname").ifBlank { "网友" },
+                    "created_at" to o.optLong("created_at").toString()
+                ))
+            }
+            val pending = DBHelper.getInstance(this).getUnsyncedComments()
+                .filter { it.second == articleTitle }
+                .map {
+                    mapOf(
+                        "content" to it.third,
+                        "username" to (getSharedPreferences("seefox_prefs", MODE_PRIVATE)
+                            .getString("nickname", "小书包") ?: "小书包") + "（待同步）",
+                        "created_at" to System.currentTimeMillis().toString()
+                    )
+                }
+            val merged = remote + pending
+            adapter.submit(merged)
+            empty.visibility = if (merged.isEmpty()) View.VISIBLE else View.GONE
+        }
     }
 }
 

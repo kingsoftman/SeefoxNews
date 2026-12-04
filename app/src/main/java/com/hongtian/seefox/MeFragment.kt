@@ -36,6 +36,7 @@ class MeFragment : Fragment() {
             prefs.edit().putString("avatar_path", target.absolutePath).apply()
             loadAvatar()
             Toast.makeText(context, "头像已更新", Toast.LENGTH_SHORT).show()
+            uploadAvatar(target)
         } catch (e: Exception) {
             Toast.makeText(context, "换头像失败：" + e.message, Toast.LENGTH_SHORT).show()
         }
@@ -54,6 +55,7 @@ class MeFragment : Fragment() {
         v.findViewById<View>(R.id.rowFavorites)?.setOnClickListener { open(FavoritesActivity::class.java) }
         v.findViewById<View>(R.id.rowHistory)?.setOnClickListener { open(HistoryActivity::class.java) }
         v.findViewById<View>(R.id.rowComments)?.setOnClickListener { open(MyCommentsActivity::class.java) }
+        v.findViewById<View>(R.id.rowDownloads)?.setOnClickListener { open(DownloadsActivity::class.java) }
         v.findViewById<View>(R.id.rowFeedback)?.setOnClickListener { open(FeedbackActivity::class.java) }
         v.findViewById<View>(R.id.rowSettings)?.setOnClickListener { open(SettingsActivity::class.java) }
         v.findViewById<View>(R.id.rowAbout)?.setOnClickListener { showAbout() }
@@ -71,6 +73,49 @@ class MeFragment : Fragment() {
         refreshStats()
         loadAvatar()
         root?.findViewById<TextView>(R.id.nicknameText)?.text = prefs.getString("nickname", "小书包")
+        pullProfile()
+    }
+
+    /** 从站点拉回昵称 / 头像，换机后资料还在 */
+    private fun pullProfile() {
+        ApiClient.fetchProfile(requireContext()) { nick, avatar ->
+            if (!isAdded) return@fetchProfile
+            if (!nick.isNullOrBlank() && nick != prefs.getString("nickname", "")) {
+                prefs.edit().putString("nickname", nick).apply()
+                DBHelper.getInstance(requireContext()).setProfile("nickname", nick)
+                root?.findViewById<TextView>(R.id.nicknameText)?.text = nick
+            }
+            if (!avatar.isNullOrBlank()) {
+                prefs.edit().putString("avatar_url", avatar).apply()
+                DBHelper.getInstance(requireContext()).setProfile("avatar_url", avatar)
+            }
+            loadAvatar()
+        }
+    }
+
+    /** 头像压到 512px、JPEG 80 后传站点 */
+    private fun uploadAvatar(file: File) {
+        Thread {
+            val bytes = runCatching {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                var sample = 1
+                while (opts.outWidth / sample > 512 || opts.outHeight / sample > 512) sample *= 2
+                val bmp = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                out.toByteArray()
+            }.getOrNull() ?: return@Thread
+            val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            val nick = prefs.getString("nickname", "小书包") ?: "小书包"
+            ApiClient.saveProfile(requireContext(), nick, b64) { ok ->
+                if (ok) {
+                    val safe = ApiClient.deviceId(requireContext()).replace(Regex("[^A-Za-z0-9_-]"), "")
+                    prefs.edit().putString("avatar_url", "${EnvConfig.host}/avatars/$safe.jpg?v=${System.currentTimeMillis()}").apply()
+                    loadAvatar()
+                }
+            }
+        }.start()
     }
 
     private fun loadAvatar() {
@@ -78,10 +123,15 @@ class MeFragment : Fragment() {
         val img = v.findViewById<ImageView>(R.id.avatarImg)
         val letter = v.findViewById<TextView>(R.id.avatarLetter)
         val path = prefs.getString("avatar_path", null)
+        val remote = prefs.getString("avatar_url", null)
         if (path != null && File(path).exists()) {
             img.visibility = View.VISIBLE
             letter.visibility = View.GONE
             Glide.with(this).load(File(path)).circleCrop().override(144, 144).into(img)
+        } else if (!remote.isNullOrBlank()) {
+            img.visibility = View.VISIBLE
+            letter.visibility = View.GONE
+            Glide.with(this).load(remote).circleCrop().override(144, 144).into(img)
         } else {
             img.visibility = View.GONE
             letter.visibility = View.VISIBLE
@@ -128,8 +178,10 @@ class MeFragment : Fragment() {
                 val newName = input.text.toString().trim()
                 if (newName.isNotEmpty()) {
                     prefs.edit().putString("nickname", newName).apply()
+                    DBHelper.getInstance(requireContext()).setProfile("nickname", newName)
                     root?.findViewById<TextView>(R.id.nicknameText)?.text = newName
                     loadAvatar()
+                    ApiClient.saveProfile(requireContext(), newName, null)
                     Toast.makeText(context, "昵称修改成功", Toast.LENGTH_SHORT).show()
                 }
             }

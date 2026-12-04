@@ -62,6 +62,12 @@ abstract class BaseArticleListActivity : AppCompatActivity() {
         refreshEmpty()
     }
 
+    /** 数据有变化（比如从服务端拉回来）时整体刷新列表 */
+    protected fun reloadItems() {
+        adapter.submit(loadItems())
+        refreshEmpty()
+    }
+
     protected fun confirm(title: String, message: String, onOk: () -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setMessage(message)
             .setPositiveButton("确定") { _, _ -> onOk() }
@@ -75,6 +81,31 @@ class FavoritesActivity : BaseArticleListActivity() {
     override val emptyHint = "还没有收藏，去列表里长按或点详情页的 ☆ 收藏"
     override val actionText = "清空"
     override fun loadItems() = DBHelper.getInstance(this).getFavorites()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        pullFromServer()
+    }
+
+    /** 从站点拉回这台设备的收藏，本地缺的补进来，再整体回传一次做双向对齐 */
+    private fun pullFromServer() {
+        ApiClient.fetchFavorites(this) { arr ->
+            if (arr == null) return@fetchFavorites
+            val db = DBHelper.getInstance(this)
+            var changed = false
+            for (i in 0 until arr.length()) {
+                val title = arr.optJSONObject(i)?.optString("title") ?: continue
+                if (title.isBlank() || db.isFavorite(title)) continue
+                val article = SoftwareNewsData.getArticleByTitle(title) ?: continue
+                db.toggleFavorite(article)
+                changed = true
+            }
+            if (changed) {
+                reloadItems()
+                ApiClient.syncFavorites(this, db.getFavorites())
+            }
+        }
+    }
 
     override fun onAction() {
         if (DBHelper.getInstance(this).countFavorites() == 0) {

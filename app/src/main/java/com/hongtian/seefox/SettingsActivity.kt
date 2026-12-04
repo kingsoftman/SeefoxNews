@@ -72,7 +72,60 @@ class SettingsActivity : AppCompatActivity() {
         cacheSize = findViewById(R.id.cacheSize)
         findViewById<TextView>(R.id.versionText).text = "极安 v" + versionName()
         findViewById<android.view.View>(R.id.rowCache).setOnClickListener { confirmClear() }
+        findViewById<android.view.View>(R.id.rowUpdate).setOnClickListener { checkUpdate() }
+        findViewById<android.view.View>(R.id.rowClearAll).setOnClickListener { confirmClearAll() }
         calcCache()
+    }
+
+    private fun checkUpdate() {
+        val hint = findViewById<TextView>(R.id.updateHint)
+        hint.text = "正在检查…"
+        ApiClient.fetchVersion { o ->
+            if (o == null || o.optInt("ok") != 1) {
+                hint.text = "检查失败，稍后再试"
+                return@fetchVersion
+            }
+            val remote = o.optString("version", "")
+            val current = versionName()
+            if (remote.isBlank()) {
+                hint.text = "站点还没配置版本信息"
+                return@fetchVersion
+            }
+            if (remote.compareTo(current, ignoreCase = false) > 0) {
+                hint.text = "发现新版本 v$remote"
+                AlertDialog.Builder(this)
+                    .setTitle("发现新版本 v$remote")
+                    .setMessage(o.optString("changelog", "").ifBlank { "站点已发布新版本，是否前往下载？" })
+                    .setPositiveButton("去下载") { _, _ ->
+                        runCatching {
+                            startActivity(android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(o.optString("url", EnvConfig.host))
+                            ))
+                        }
+                    }
+                    .setNegativeButton("以后再说", null)
+                    .show()
+            } else {
+                hint.text = "已是最新版本 v$current"
+                Toast.makeText(this, "已是最新版本", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun confirmClearAll() {
+        AlertDialog.Builder(this)
+            .setTitle("清除全部本地数据")
+            .setMessage("收藏、浏览历史、评论、下载记录、头像和昵称都会被清空，且无法恢复。确定继续？")
+            .setPositiveButton("全部清除") { _, _ ->
+                DBHelper.getInstance(this).clearAllLocalData()
+                prefs.edit().clear().apply()
+                runCatching { File(filesDir, "avatar.jpg").delete() }
+                Toast.makeText(this, "已清空本地数据", Toast.LENGTH_SHORT).show()
+                calcCache()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     override fun onResume() {
