@@ -170,6 +170,9 @@ object ApiClient {
                 put("title", title)
                 put("content", content)
                 put("nickname", nickname)
+                // 带账号 token，站点据此把评论同步到网页文章评论区
+                put("token", ctx.getSharedPreferences("seefox_prefs", Context.MODE_PRIVATE)
+                    .getString("token", "") ?: "")
             }
             val o = postJson("/api_comments.php", body)
             main.post { cb(if (o?.optInt("ok") == 1) o.optLong("id") else 0L) }
