@@ -55,6 +55,12 @@ class NewsCheckWorker(appContext: Context, params: WorkerParameters) : Worker(ap
                 val top = fresh.first()
                 // 只在有封面时用大图样式，没封面就走纯文本通知
                 NewsNotify.show(applicationContext, top, fresh.size - 1)
+                DBHelper.getInstance(applicationContext).addNotice(
+                    "新文章 · ${top.title}",
+                    if (fresh.size > 1) "还有 ${fresh.size - 1} 篇新文章" else "刚刚发布",
+                    top.title,
+                    "article"
+                )
                 prefs.edit().putInt(KEY_LAST_ID, maxId).apply()
                 android.util.Log.i("SeefoxWorker", "notified id=${top.id} title=${top.title}")
             }

@@ -56,6 +56,8 @@ class MeFragment : Fragment() {
         v.findViewById<View>(R.id.rowHistory)?.setOnClickListener { open(HistoryActivity::class.java) }
         v.findViewById<View>(R.id.rowComments)?.setOnClickListener { open(MyCommentsActivity::class.java) }
         v.findViewById<View>(R.id.rowDownloads)?.setOnClickListener { open(DownloadsActivity::class.java) }
+        v.findViewById<View>(R.id.rowShareApp)?.setOnClickListener { shareApp() }
+        v.findViewById<View>(R.id.rowRate)?.setOnClickListener { rateApp() }
         v.findViewById<View>(R.id.rowFeedback)?.setOnClickListener { open(FeedbackActivity::class.java) }
         v.findViewById<View>(R.id.rowSettings)?.setOnClickListener { open(SettingsActivity::class.java) }
         v.findViewById<View>(R.id.rowAbout)?.setOnClickListener { showAbout() }
@@ -165,6 +167,25 @@ class MeFragment : Fragment() {
 
     private fun open(cls: Class<*>) {
         startActivity(Intent(requireContext(), cls))
+    }
+
+    private fun shareApp() {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "极安 · 刷机资讯")
+            putExtra(Intent.EXTRA_TEXT, "极安 —— 只做刷机与搞机资讯的轻量客户端\n${EnvConfig.host}")
+        }
+        runCatching { startActivity(Intent.createChooser(send, "分享给")) }
+            .onFailure { Toast.makeText(context, "没有可用的分享应用", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun rateApp() {
+        val pkg = requireContext().packageName
+        val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))
+        val ok = runCatching { startActivity(market) }.isSuccess ||
+                runCatching { startActivity(web) }.isSuccess
+        if (!ok) Toast.makeText(context, "当前设备没有应用市场", Toast.LENGTH_SHORT).show()
     }
 
     private fun showEditNicknameDialog() {

@@ -134,6 +134,16 @@
                     android:background="?android:attr/selectableItemBackground"
                     android:textColor="@color/text_primary"/>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginStart="16dp"/>
+                <TextView android:id="@+id/rowShareApp" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="  分享给朋友" android:padding="16dp" android:textSize="15sp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:textColor="@color/text_primary"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginStart="16dp"/>
+                <TextView android:id="@+id/rowRate" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="  给个好评" android:padding="16dp" android:textSize="15sp"
+                    android:background="?android:attr/selectableItemBackground"
+                    android:textColor="@color/text_primary"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/divider" android:layout_marginStart="16dp"/>
                 <TextView android:id="@+id/rowFeedback" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:text="  意见反馈" android:padding="16dp" android:textSize="15sp"
                     android:background="?android:attr/selectableItemBackground"

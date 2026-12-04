@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 3) {
+class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 4) {
 
     companion object {
         @Volatile
@@ -119,6 +119,18 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
                 title TEXT,
                 url TEXT,
                 created_at INTEGER
+            )
+        """)
+        // 消息中心：本地产生的提醒（新文章、评论同步结果等），与站点公告合并展示
+        db.execSQL("""
+            CREATE TABLE IF NOT EXISTS notices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT,
+                content TEXT,
+                link TEXT,
+                type TEXT,
+                created_at INTEGER,
+                is_read INTEGER DEFAULT 0
             )
         """)
     }
@@ -240,6 +252,54 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     }
 
     fun countDownloads(): Int = count("downloads")
+
+    // ========== 消息中心 ==========
+    fun addNotice(title: String, content: String, link: String = "", type: String = "local") {
+        val values = ContentValues().apply {
+            put("title", title)
+            put("content", content)
+            put("link", link)
+            put("type", type)
+            put("created_at", System.currentTimeMillis())
+            put("is_read", 0)
+        }
+        writableDatabase.insert("notices", null, values)
+        // 只留最近 100 条
+        writableDatabase.execSQL(
+            "DELETE FROM notices WHERE id NOT IN (SELECT id FROM notices ORDER BY created_at DESC LIMIT 100)"
+        )
+    }
+
+    fun getNotices(): List<Map<String, String>> {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT id, title, content, link, type, created_at, is_read FROM notices ORDER BY created_at DESC", null
+        )
+        val list = mutableListOf<Map<String, String>>()
+        while (cursor.moveToNext()) {
+            list.add(mapOf(
+                "id" to cursor.getLong(0).toString(),
+                "title" to (cursor.getString(1) ?: ""),
+                "content" to (cursor.getString(2) ?: ""),
+                "link" to (cursor.getString(3) ?: ""),
+                "type" to (cursor.getString(4) ?: ""),
+                "created_at" to cursor.getLong(5).toString(),
+                "is_read" to cursor.getInt(6).toString()
+            ))
+        }
+        cursor.close()
+        return list
+    }
+
+    fun countUnreadNotices(): Int {
+        val cursor = readableDatabase.rawQuery("SELECT COUNT(*) FROM notices WHERE is_read = 0", null)
+        val n = if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        cursor.close()
+        return n
+    }
+
+    fun markNoticesRead() {
+        writableDatabase.execSQL("UPDATE notices SET is_read = 1")
+    }
 
     // ========== 清空全部本地数据 ==========
     fun clearAllLocalData() {
@@ -438,3 +498,4 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
         }.also { cursor.close() }
     }
 }
+

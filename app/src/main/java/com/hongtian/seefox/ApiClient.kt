@@ -180,6 +180,14 @@ object ApiClient {
         }.start()
     }
 
+    // ========== 站点公告 ==========
+    fun fetchNotices(cb: (JSONArray?) -> Unit) {
+        Thread {
+            val o = getJson("/api_notice.php")
+            main.post { cb(o?.optJSONArray("notices")) }
+        }.start()
+    }
+
     /** 把本地收藏整份同步到站点（按标题去重，服务端做 upsert） */
     fun syncFavorites(ctx: Context, list: List<SoftwareArticle>, cb: ((Boolean) -> Unit)? = null) {
         if (list.isEmpty()) return

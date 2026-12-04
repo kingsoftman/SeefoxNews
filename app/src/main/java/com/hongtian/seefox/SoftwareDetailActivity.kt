@@ -197,6 +197,16 @@ class SoftwareDetailActivity : AppCompatActivity() {
             if (title.isEmpty()) return@setOnClickListener
             startActivity(Intent(this, CommentsActivity::class.java).putExtra("title", title))
         }
+        findViewById<android.view.View>(R.id.btnShare).setOnClickListener {
+            val t = article?.title ?: title
+            if (t.isEmpty()) return@setOnClickListener
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, t)
+                putExtra(Intent.EXTRA_TEXT, "$t\n来自极安 · ${EnvConfig.host}")
+            }
+            startActivity(Intent.createChooser(send, "分享到"))
+        }
 
         val count = if (title.isEmpty()) 0 else db.getComments(title).size
         commentLabel.text = if (count > 0) "评论 $count" else "评论"
