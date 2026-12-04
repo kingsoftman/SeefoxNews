@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 4) {
+class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 5) {
 
     companion object {
         @Volatile
@@ -28,6 +28,8 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
         // v3：评论加同步字段（老库需要 ALTER，失败说明已存在）
         runCatching { db.execSQL("ALTER TABLE comments ADD COLUMN synced INTEGER DEFAULT 0") }
         runCatching { db.execSQL("ALTER TABLE comments ADD COLUMN remote_id INTEGER DEFAULT 0") }
+        // v5：评论记录父节点，本地也能还原楼层
+        runCatching { db.execSQL("ALTER TABLE comments ADD COLUMN parent_key TEXT") }
     }
 
     private fun createTables(db: SQLiteDatabase) {
@@ -54,7 +56,8 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
                 username TEXT,
                 created_at INTEGER,
                 synced INTEGER DEFAULT 0,
-                remote_id INTEGER DEFAULT 0
+                remote_id INTEGER DEFAULT 0,
+                parent_key TEXT
             )
         """)
         db.execSQL("""
@@ -136,13 +139,14 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     }
 
     // ========== 评论 ==========
-    fun addComment(newsTitle: String, content: String, username: String = "我"): Long {
+    fun addComment(newsTitle: String, content: String, username: String = "我", parentKey: String = ""): Long {
         val db = writableDatabase
         val values = ContentValues().apply {
             put("news_title", newsTitle)
             put("content", content)
             put("username", username)
             put("created_at", System.currentTimeMillis())
+            put("parent_key", parentKey)
         }
         return db.insert("comments", null, values)
     }
@@ -150,12 +154,16 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     fun getComments(newsTitle: String): List<Map<String, String>> {
         val db = readableDatabase
         val cursor = db.rawQuery(
-            "SELECT * FROM comments WHERE news_title = ? ORDER BY created_at DESC",
+            "SELECT id, content, username, created_at, COALESCE(parent_key,'') AS pk FROM comments " +
+                "WHERE news_title = ? ORDER BY created_at DESC",
             arrayOf(newsTitle)
         )
         val list = mutableListOf<Map<String, String>>()
         while (cursor.moveToNext()) {
+            val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
             list.add(mapOf(
+                "key" to "a$id",
+                "parent_key" to cursor.getString(cursor.getColumnIndexOrThrow("pk")),
                 "content" to cursor.getString(cursor.getColumnIndexOrThrow("content")),
                 "username" to cursor.getString(cursor.getColumnIndexOrThrow("username")),
                 "created_at" to cursor.getString(cursor.getColumnIndexOrThrow("created_at"))
@@ -169,12 +177,17 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
     fun getAllComments(): List<Map<String, String>> {
         val db = readableDatabase
         val cursor = db.rawQuery(
-            "SELECT id, news_title, content, created_at FROM comments ORDER BY created_at DESC", null
+            "SELECT id, news_title, content, created_at, COALESCE(parent_key,'') AS pk, " +
+                "COALESCE(remote_id,0) AS rid FROM comments ORDER BY created_at DESC", null
         )
         val list = mutableListOf<Map<String, String>>()
         while (cursor.moveToNext()) {
+            val id = cursor.getLong(cursor.getColumnIndexOrThrow("id"))
+            val rid = cursor.getLong(cursor.getColumnIndexOrThrow("rid"))
             list.add(mapOf(
-                "id" to cursor.getLong(cursor.getColumnIndexOrThrow("id")).toString(),
+                "id" to id.toString(),
+                "key" to if (rid > 0) "w$rid" else "a$id",
+                "parent_key" to (cursor.getString(cursor.getColumnIndexOrThrow("pk")) ?: ""),
                 "title" to (cursor.getString(cursor.getColumnIndexOrThrow("news_title")) ?: ""),
                 "content" to (cursor.getString(cursor.getColumnIndexOrThrow("content")) ?: ""),
                 "created_at" to cursor.getLong(cursor.getColumnIndexOrThrow("created_at")).toString()
@@ -199,14 +212,20 @@ class DBHelper(context: Context) : SQLiteOpenHelper(context, "seefox.db", null, 
         writableDatabase.update("comments", values, "id = ?", arrayOf(id.toString()))
     }
 
-    /** 还没同步到站点的评论，联网后补传 */
-    fun getUnsyncedComments(): List<Triple<Long, String, String>> {
+    /** 还没同步到站点的评论，联网后补传（带父节点，补传时楼层关系不丢） */
+    fun getUnsyncedComments(): List<Map<String, String>> {
         val cursor = readableDatabase.rawQuery(
-            "SELECT id, news_title, content FROM comments WHERE COALESCE(synced,0) = 0 ORDER BY created_at ASC", null
+            "SELECT id, news_title, content, COALESCE(parent_key,'') AS pk FROM comments " +
+                "WHERE COALESCE(synced,0) = 0 ORDER BY created_at ASC", null
         )
-        val list = mutableListOf<Triple<Long, String, String>>()
+        val list = mutableListOf<Map<String, String>>()
         while (cursor.moveToNext()) {
-            list.add(Triple(cursor.getLong(0), cursor.getString(1) ?: "", cursor.getString(2) ?: ""))
+            list.add(mapOf(
+                "id" to cursor.getLong(0).toString(),
+                "title" to (cursor.getString(1) ?: ""),
+                "content" to (cursor.getString(2) ?: ""),
+                "parent_key" to (cursor.getString(3) ?: "")
+            ))
         }
         cursor.close()
         return list

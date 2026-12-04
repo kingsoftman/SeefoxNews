@@ -40,7 +40,8 @@ class CommentAdapter(
         val dp = h.itemView.resources.displayMetrics.density
         val base = (16 * dp).toInt()
         val step = (20 * dp).toInt()
-        h.itemView.setPadding(base + depth * step, base, base, base)
+        // 缩进最多叠 4 级，再深就不再右移，避免窄屏把内容挤成一条
+        h.itemView.setPadding(base + depth.coerceAtMost(4) * step, base, base, base)
 
         val replyTo = c["reply_to"] ?: ""
         h.content.text = if (depth > 0 && replyTo.isNotBlank())
@@ -134,7 +135,7 @@ class CommentsActivity : AppCompatActivity() {
             }
             val name = prefs.getString("nickname", "小书包") ?: "小书包"
             val pk = replyKey
-            val localId = DBHelper.getInstance(this).addComment(articleTitle, text, name)
+            val localId = DBHelper.getInstance(this).addComment(articleTitle, text, name, pk)
             input.setText("")
             clearReply()
             load()
@@ -150,6 +151,15 @@ class CommentsActivity : AppCompatActivity() {
 
         load()
         loadRemote()
+        // 从「我的评论」点回复进来：预置回复对象
+        val rk = intent.getStringExtra("reply_key").orEmpty()
+        if (rk.isNotBlank()) {
+            replyKey = rk
+            replyName = intent.getStringExtra("reply_name").orEmpty().ifBlank { "我" }
+            replyHint.text = "正在回复 @" + replyName + "  ✕"
+            replyHint.visibility = View.VISIBLE
+            input.requestFocus()
+        }
     }
 
     private fun askLogin() {
@@ -164,9 +174,10 @@ class CommentsActivity : AppCompatActivity() {
     }
 
     private fun load() {
-        val list = DBHelper.getInstance(this).getComments(articleTitle)
-        adapter.submit(list)
-        empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        // 本地评论也按楼层压平，离线时楼层结构同样成立
+        val flat = flattenTree(DBHelper.getInstance(this).getComments(articleTitle))
+        adapter.submit(flat)
+        empty.visibility = if (flat.isEmpty()) View.VISIBLE else View.GONE
     }
 
     /** 拉站点评论（含网页评论）+ 本地待同步，按楼层压平成列表 */
@@ -185,12 +196,12 @@ class CommentsActivity : AppCompatActivity() {
                 ))
             }
             val pending = DBHelper.getInstance(this).getUnsyncedComments()
-                .filter { it.second == articleTitle }
-                .mapIndexed { i, c ->
+                .filter { it["title"] == articleTitle }
+                .map {
                     mapOf(
-                        "key" to ("p$i"),
-                        "parent_key" to "",
-                        "content" to c.third,
+                        "key" to ("a" + (it["id"] ?: "0")),
+                        "parent_key" to (it["parent_key"] ?: ""),
+                        "content" to (it["content"] ?: ""),
                         "username" to (getSharedPreferences("seefox_prefs", MODE_PRIVATE)
                             .getString("nickname", "小书包") ?: "小书包") + "（待同步）",
                         "created_at" to System.currentTimeMillis().toString()
@@ -202,26 +213,30 @@ class CommentsActivity : AppCompatActivity() {
         }
     }
 
-    /** 按 parent_key 组成楼层，深度优先压平，depth 用于缩进，reply_to 用于「回复 @谁」 */
-    private fun flattenTree(nodes: List<Map<String, String>>): List<Map<String, String>> {
-        val byKey = nodes.filter { it["key"].orEmpty().isNotBlank() }.associateBy { it["key"]!! }
-        val children = mutableMapOf<String, MutableList<Map<String, String>>>()
-        val roots = mutableListOf<Map<String, String>>()
-        for (n in nodes) {
-            val p = n["parent_key"].orEmpty()
-            if (p.isBlank() || !byKey.containsKey(p)) roots.add(n)
-            else children.getOrPut(p) { mutableListOf() }.add(n)
-        }
-        val out = mutableListOf<Map<String, String>>()
-        fun walk(n: Map<String, String>, depth: Int, replyTo: String) {
-            if (depth > 4) return
-            out.add(n + mapOf("depth" to depth.toString(), "reply_to" to replyTo))
-            val kids = children[n["key"]].orEmpty().sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }
-            for (k in kids) walk(k, depth + 1, n["username"] ?: "")
-        }
-        for (r in roots.sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }) walk(r, 0, "")
-        return out
+    /** 按 parent_key 组成楼层，深度优先压平 */
+    private fun flattenTree(nodes: List<Map<String, String>>): List<Map<String, String>> =
+        flattenCommentTree(nodes)
+}
+
+/** 按 parent_key 组成楼层，深度优先压平；depth 用于缩进，reply_to 用于「回复 @谁」 */
+fun flattenCommentTree(nodes: List<Map<String, String>>): List<Map<String, String>> {
+    val byKey = nodes.filter { it["key"].orEmpty().isNotBlank() }.associateBy { it["key"]!! }
+    val children = mutableMapOf<String, MutableList<Map<String, String>>>()
+    val roots = mutableListOf<Map<String, String>>()
+    for (n in nodes) {
+        val p = n["parent_key"].orEmpty()
+        if (p.isBlank() || !byKey.containsKey(p)) roots.add(n)
+        else children.getOrPut(p) { mutableListOf() }.add(n)
     }
+    val out = mutableListOf<Map<String, String>>()
+    fun walk(n: Map<String, String>, depth: Int, replyTo: String) {
+        if (depth > 9) return
+        out.add(n + mapOf("depth" to depth.toString(), "reply_to" to replyTo))
+        val kids = children[n["key"]].orEmpty().sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }
+        for (k in kids) walk(k, depth + 1, n["username"] ?: "")
+    }
+    for (r in roots.sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }) walk(r, 0, "")
+    return out
 }
 
 /** 「我的」页里的我的评论汇总 */
@@ -260,6 +275,19 @@ class MyCommentsActivity : AppCompatActivity() {
                     }
                     .setNegativeButton("取消", null)
                     .show()
+            },
+            // 回复：回到这篇文章的评论区，并预置「正在回复 @谁」
+            onReply = { c ->
+                val title = c["title"] ?: ""
+                if (title.isBlank()) {
+                    Toast.makeText(this, "这条评论找不到所属文章", Toast.LENGTH_SHORT).show()
+                } else {
+                    startActivity(android.content.Intent(this, CommentsActivity::class.java).apply {
+                        putExtra("title", title)
+                        putExtra("reply_key", c["key"] ?: "")
+                        putExtra("reply_name", c["username"] ?: "我")
+                    })
+                }
             }
         )
         recycler.adapter = adapter
@@ -267,8 +295,17 @@ class MyCommentsActivity : AppCompatActivity() {
     }
 
     private fun load() {
-        val list = DBHelper.getInstance(this).getAllComments()
-        adapter.submit(list)
-        empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        val all = DBHelper.getInstance(this).getAllComments()
+        if (all.isEmpty()) {
+            adapter.submit(emptyList())
+            empty.visibility = View.VISIBLE
+            return
+        }
+        // 按文章分组，组内还原楼层；没有父节点的评论自然落到组内根层
+        val flat = all.groupBy { it["title"] ?: "" }
+            .toSortedMap()
+            .flatMap { (_, group) -> flattenCommentTree(group) }
+        adapter.submit(flat)
+        empty.visibility = if (flat.isEmpty()) View.VISIBLE else View.GONE
     }
 }
