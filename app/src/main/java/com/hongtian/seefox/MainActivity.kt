@@ -65,6 +65,10 @@ class MainActivity : AppCompatActivity() {
             val savedIndex = savedInstanceState.getInt("current_tab", 0)
             select(savedIndex)
         }
+
+        // 从「我的」页点消息中心进来时，直接跳到消息 tab
+        val goto = intent.getIntExtra("goto_tab", -1)
+        if (goto in fragmentTags.indices) select(goto)
     }
 
     // 供其它页面调用：切换到指定底部导航页（0 首页 1 发现 2 功能 3 消息 4 我的）

@@ -21,7 +21,11 @@ object ApiClient {
     private val main = Handler(Looper.getMainLooper())
 
     fun deviceId(ctx: Context): String = try {
-        Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        // 登录后统一用账号首次注册的 device_id，换机也能取回收藏/评论/资料
+        val sync = ctx.getSharedPreferences("seefox_prefs", Context.MODE_PRIVATE)
+            .getString("sync_device_id", null)
+        if (!sync.isNullOrBlank()) sync
+        else Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
     } catch (e: Exception) {
         "unknown"
     }
@@ -176,6 +180,40 @@ object ApiClient {
     fun fetchVersion(cb: (JSONObject?) -> Unit) {
         Thread {
             val o = getJson("/api_version.php")
+            main.post { cb(o) }
+        }.start()
+    }
+
+    // ========== 账号 ==========
+    fun register(ctx: Context, username: String, password: String, inviteCode: String, cb: (JSONObject?) -> Unit) {
+        Thread {
+            val body = JSONObject().apply {
+                put("action", "register")
+                put("username", username)
+                put("password", password)
+                put("invite_code", inviteCode)
+                put("device_id", Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown")
+            }
+            val o = postJson("/api_auth.php", body)
+            main.post { cb(o) }
+        }.start()
+    }
+
+    fun login(ctx: Context, username: String, password: String, cb: (JSONObject?) -> Unit) {
+        Thread {
+            val body = JSONObject().apply {
+                put("action", "login")
+                put("username", username)
+                put("password", password)
+            }
+            val o = postJson("/api_auth.php", body)
+            main.post { cb(o) }
+        }.start()
+    }
+
+    fun fetchMe(token: String, cb: (JSONObject?) -> Unit) {
+        Thread {
+            val o = getJson("/api_auth.php?token=" + java.net.URLEncoder.encode(token, "UTF-8"))
             main.post { cb(o) }
         }.start()
     }

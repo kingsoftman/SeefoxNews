@@ -52,6 +52,11 @@ class MeFragment : Fragment() {
         v.findViewById<TextView>(R.id.nicknameText)?.setOnClickListener { showEditNicknameDialog() }
         v.findViewById<View>(R.id.avatarLayout)?.setOnClickListener { pickAvatar.launch("image/*") }
 
+        v.findViewById<View>(R.id.rowAccount)?.setOnClickListener { onAccountClick() }
+        v.findViewById<View>(R.id.rowMessages)?.setOnClickListener {
+            startActivity(Intent(requireContext(), MainActivity::class.java).putExtra("goto_tab", 3))
+        }
+        v.findViewById<View>(R.id.rowInvite)?.setOnClickListener { showInvite() }
         v.findViewById<View>(R.id.rowFavorites)?.setOnClickListener { open(FavoritesActivity::class.java) }
         v.findViewById<View>(R.id.rowHistory)?.setOnClickListener { open(HistoryActivity::class.java) }
         v.findViewById<View>(R.id.rowComments)?.setOnClickListener { open(MyCommentsActivity::class.java) }
@@ -75,7 +80,81 @@ class MeFragment : Fragment() {
         refreshStats()
         loadAvatar()
         root?.findViewById<TextView>(R.id.nicknameText)?.text = prefs.getString("nickname", "小书包")
+        refreshAccountUi()
         pullProfile()
+        pullAccount()
+    }
+
+    /** 有 token 时刷新账号信息（邀请人数、绑定设备码） */
+    private fun pullAccount() {
+        val token = prefs.getString("token", "") ?: ""
+        if (token.isBlank()) return
+        ApiClient.fetchMe(token) { o ->
+            if (!isAdded || o == null || o.optInt("ok") != 1) return@fetchMe
+            prefs.edit()
+                .putString("account_username", o.optString("username"))
+                .putString("invite_code", o.optString("invite_code"))
+                .putLong("invite_count", o.optLong("invite_count"))
+                .putString("sync_device_id", o.optString("device_id").ifBlank { null })
+                .apply()
+            refreshAccountUi()
+        }
+    }
+
+    /** 账号 / 消息未读 / 邀请码三行状态 */
+    private fun refreshAccountUi() {
+        val v = root ?: return
+        val username = prefs.getString("account_username", "") ?: ""
+        v.findViewById<TextView>(R.id.accountState)?.text =
+            if (username.isBlank()) "未登录 ›" else "$username ›"
+
+        val unread = DBHelper.getInstance(requireContext()).countUnreadNotices()
+        v.findViewById<TextView>(R.id.msgBadge)?.text =
+            if (unread > 0) "$unread 条未读 ›" else "›"
+
+        val invite = prefs.getString("invite_code", "") ?: ""
+        v.findViewById<TextView>(R.id.inviteState)?.text =
+            if (username.isBlank()) "登录后可用" else "$invite · 已邀 ${prefs.getLong("invite_count", 0)} 人"
+    }
+
+    private fun onAccountClick() {
+        val username = prefs.getString("account_username", "") ?: ""
+        if (username.isBlank()) {
+            startActivity(Intent(requireContext(), AuthActivity::class.java))
+            return
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle("账号")
+            .setMessage("当前登录：$username\n邀请码：${prefs.getString("invite_code", "")}")
+            .setPositiveButton("退出登录") { _, _ ->
+                prefs.edit().remove("token").remove("account_username")
+                    .remove("invite_code").remove("invite_count").apply()
+                Toast.makeText(context, "已退出登录，本地数据保留", Toast.LENGTH_SHORT).show()
+                refreshAccountUi()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun showInvite() {
+        val username = prefs.getString("account_username", "") ?: ""
+        if (username.isBlank()) {
+            Toast.makeText(context, "登录后才能使用邀请码", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(requireContext(), AuthActivity::class.java))
+            return
+        }
+        val code = prefs.getString("invite_code", "") ?: ""
+        AlertDialog.Builder(requireContext())
+            .setTitle("邀请好友")
+            .setMessage("我的邀请码：$code\n已邀请 ${prefs.getLong("invite_count", 0)} 人\n\n好友注册时填这个码即算你邀请成功。")
+            .setPositiveButton("复制邀请码") { _, _ ->
+                val cm = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                        as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("invite", code))
+                Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     /** 从站点拉回昵称 / 头像，换机后资料还在 */

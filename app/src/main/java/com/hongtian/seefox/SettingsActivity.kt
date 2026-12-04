@@ -28,7 +28,9 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: android.content.SharedPreferences
     private lateinit var swNotify: Switch
     private lateinit var cacheSize: TextView
+    private lateinit var imageCacheSize: TextView
     private var cacheByte = 0L
+    private var imageCacheByte = 0L
 
     private val requestNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -70,8 +72,10 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         cacheSize = findViewById(R.id.cacheSize)
+        imageCacheSize = findViewById(R.id.imageCacheSize)
         findViewById<TextView>(R.id.versionText).text = "极安 v" + versionName()
         findViewById<android.view.View>(R.id.rowCache).setOnClickListener { confirmClear() }
+        findViewById<android.view.View>(R.id.rowImageCache).setOnClickListener { confirmClearImage() }
         findViewById<android.view.View>(R.id.rowUpdate).setOnClickListener { checkUpdate() }
         findViewById<android.view.View>(R.id.rowClearAll).setOnClickListener { confirmClearAll() }
         calcCache()
@@ -146,14 +150,37 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun calcCache() {
         Thread {
-            var size = dataCacheFiles().sumOf { it.length() }
+            val article = dataCacheFiles().sumOf { it.length() }
             val glideDir = File(cacheDir, "image_manager_disk_cache")
-            if (glideDir.exists()) size += dirSize(glideDir)
+            val images = if (glideDir.exists()) dirSize(glideDir) else 0L
             runOnUiThread {
-                cacheByte = size
-                cacheSize.text = if (size < 1024) "$size B" else "%.1f MB".format(size / 1024.0 / 1024.0)
+                cacheByte = article
+                imageCacheByte = images
+                cacheSize.text = fmt(article)
+                imageCacheSize.text = fmt(images)
             }
         }.start()
+    }
+
+    private fun fmt(size: Long): String =
+        if (size < 1024) "$size B" else "%.1f MB".format(size / 1024.0 / 1024.0)
+
+    private fun confirmClearImage() {
+        AlertDialog.Builder(this)
+            .setTitle("清除图片缓存")
+            .setMessage("只清图片缓存，文章缓存、收藏、历史、评论都不受影响。")
+            .setPositiveButton("清除") { _, _ ->
+                Thread {
+                    runCatching { Glide.get(this).clearDiskCache() }
+                    runOnUiThread {
+                        Glide.get(this).clearMemory()
+                        Toast.makeText(this, "图片缓存已清除", Toast.LENGTH_SHORT).show()
+                        calcCache()
+                    }
+                }.start()
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun confirmClear() {
@@ -167,14 +194,8 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun clearCache() {
         dataCacheFiles().forEach { it.delete() }
-        Thread {
-            runCatching { Glide.get(this).clearDiskCache() }
-            runOnUiThread {
-                Glide.get(this).clearMemory()
-                Toast.makeText(this, "缓存已清除", Toast.LENGTH_SHORT).show()
-                calcCache()
-            }
-        }.start()
+        Toast.makeText(this, "文章缓存已清除", Toast.LENGTH_SHORT).show()
+        calcCache()
     }
 
     private fun scheduleCheck() {
