@@ -32,18 +32,28 @@ class FunFragment : Fragment() {
     private lateinit var recycler: RecyclerView
     private lateinit var swipeRefresh: SwipeRefreshLayout
     private lateinit var tabOnline: TextView
+    private lateinit var tabPhoto: TextView
     private lateinit var tabLocal: TextView
     private lateinit var btnAddPath: TextView
     private lateinit var btnToggleView: TextView
     private lateinit var adapter: WallpaperAdapter
     private var seedBase = 0
-    private var currentTab = 0 // 0=网络图, 1=本地图
+    private var currentTab = 0 // 0=网络图, 1=本地图, 2=本站相册
+    // 本站相册（站点 /photos.html 对应的接口数据）
+    private val siteAlbumKeys = mutableListOf<String>()
+    private val siteAlbumNames = mutableListOf<String>()
+    private val siteAlbumCounts = mutableListOf<Int>()
+    private val siteAlbumCovers = mutableListOf<String>()
+    private val siteImages = mutableListOf<String>()
+    private var siteAlbumMode = true          // true=相册列表, false=相册内图片
+    private var siteLoaded = false
     private var isListView = false // 本地图是否列表视图
     private val handler = Handler(Looper.getMainLooper())
     private var scrollRunnable: Runnable? = null
     // 记录每个标签的滚动状态
     private var onlineScrollState: android.os.Parcelable? = null
     private var localScrollState: android.os.Parcelable? = null
+    private var siteScrollState: android.os.Parcelable? = null
     // 记录本地图的浏览状态
     private var localShowAlbumMode = true
     private var localCurrentPath = ""
@@ -74,6 +84,7 @@ class FunFragment : Fragment() {
         swipeRefresh = v.findViewById(R.id.swipeRefresh)
         recycler = v.findViewById(R.id.wallpaperRecycler)
         tabOnline = v.findViewById(R.id.tabOnline)
+        tabPhoto = v.findViewById(R.id.tabPhoto)
         tabLocal = v.findViewById(R.id.tabLocal)
         btnAddPath = v.findViewById(R.id.btnAddPath)
         btnToggleView = v.findViewById(R.id.btnToggleView)
@@ -94,7 +105,10 @@ class FunFragment : Fragment() {
 
         recycler.layoutManager = GridLayoutManager(requireContext(), 2)
         adapter = WallpaperAdapter(emptyList(), { url ->
-            if (showAlbumMode) {
+            if (currentTab == 2) {
+                // 本站相册：相册列表点进去看图；图片模式点开大图
+                if (siteAlbumMode) loadSiteAlbum(url) else showFullImage(url)
+            } else if (showAlbumMode) {
                 // 文件夹模式，点击进入文件夹
                 if (lockedFolders.containsKey(url)) {
                     // 加密文件夹，先验证密码
@@ -113,6 +127,7 @@ class FunFragment : Fragment() {
         recycler.adapter = adapter
 
         tabOnline.setOnClickListener { switchTab(0) }
+        tabPhoto.setOnClickListener { switchTab(2) }
         tabLocal.setOnClickListener { switchTab(1) }
         btnAddPath.setOnClickListener { showPathInputDialog() }
         btnToggleView.setOnClickListener {
@@ -151,63 +166,78 @@ class FunFragment : Fragment() {
     private fun switchTab(tab: Int) {
         if (tab == currentTab) return
         // 保存当前标签的滚动状态
-        if (currentTab == 0) {
-            onlineScrollState = recycler.layoutManager?.onSaveInstanceState()
-        } else {
-            localScrollState = recycler.layoutManager?.onSaveInstanceState()
-            localShowAlbumMode = showAlbumMode
-            localCurrentPath = currentLocalPath
-            localImagesCache = localImages.toMutableList()
+        when (currentTab) {
+            0 -> onlineScrollState = recycler.layoutManager?.onSaveInstanceState()
+            1 -> {
+                localScrollState = recycler.layoutManager?.onSaveInstanceState()
+                localShowAlbumMode = showAlbumMode
+                localCurrentPath = currentLocalPath
+                localImagesCache = localImages.toMutableList()
+            }
+            2 -> siteScrollState = recycler.layoutManager?.onSaveInstanceState()
         }
 
         currentTab = tab
-        if (tab == 0) {
-            tabOnline.setBackgroundResource(R.drawable.bg_fun_tab_selected)
-            tabOnline.setTextColor(0xFFFFFFFF.toInt())
-            tabLocal.setBackgroundResource(android.R.color.transparent)
-            tabLocal.setTextColor(0xFFAAAAAA.toInt())
-            btnAddPath.visibility = View.GONE
-            btnToggleView.visibility = View.GONE
-            // 恢复网络图缓存数据和滚动位置
-            showAlbumMode = false
-            (recycler.layoutManager as GridLayoutManager).spanCount = 2
-            if (urls.isNotEmpty()) {
-                adapter.updateData(urls, isAlbum = false)
-                recycler.layoutManager?.onRestoreInstanceState(onlineScrollState)
-            } else {
-                loadMore()
-            }
-            // 确保滚动监听注册着
-            recycler.clearOnScrollListeners()
-            recycler.addOnScrollListener(scrollListener)
-        } else {
-            tabLocal.setBackgroundResource(R.drawable.bg_fun_tab_selected)
-            tabLocal.setTextColor(0xFFFFFFFF.toInt())
-            tabOnline.setBackgroundResource(android.R.color.transparent)
-            tabOnline.setTextColor(0xFFAAAAAA.toInt())
-            btnAddPath.visibility = View.VISIBLE
-            btnToggleView.visibility = View.VISIBLE
-            // 本地图：恢复之前的浏览状态
-            showAlbumMode = localShowAlbumMode
-            currentLocalPath = localCurrentPath
-            if (showAlbumMode) {
-                // 文件夹列表
-                if (albumFolders.isNotEmpty()) {
-                    val paths = albumFolders.map { it.first }
-                    val counts = albumFolders.map { it.second }
-                    adapter.updateData(paths, isAlbum = true, counts = counts)
-                    recycler.layoutManager?.onRestoreInstanceState(localScrollState)
+        // 三个标签的选中态统一处理
+        listOf(0 to tabOnline, 2 to tabPhoto, 1 to tabLocal).forEach { (idx, tv) ->
+            val on = tab == idx
+            tv.setBackgroundResource(if (on) R.drawable.bg_fun_tab_selected else android.R.color.transparent)
+            tv.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFAAAAAA.toInt())
+        }
+        adapter.setSiteAlbumMode(false)
+
+        when (tab) {
+            0 -> {
+                btnAddPath.visibility = View.GONE
+                btnToggleView.visibility = View.GONE
+                showAlbumMode = false
+                (recycler.layoutManager as GridLayoutManager).spanCount = 2
+                if (urls.isNotEmpty()) {
+                    adapter.updateData(urls, isAlbum = false)
+                    recycler.layoutManager?.onRestoreInstanceState(onlineScrollState)
                 } else {
-                    loadLocalImages()
+                    loadMore()
                 }
-            } else {
-                // 图片模式（之前正在浏览某个文件夹）
-                if (localImagesCache.isNotEmpty()) {
-                    adapter.updateData(localImagesCache, isAlbum = false)
-                    recycler.layoutManager?.onRestoreInstanceState(localScrollState)
+                recycler.clearOnScrollListeners()
+                recycler.addOnScrollListener(scrollListener)
+            }
+            1 -> {
+                btnAddPath.visibility = View.VISIBLE
+                btnToggleView.visibility = View.VISIBLE
+                showAlbumMode = localShowAlbumMode
+                currentLocalPath = localCurrentPath
+                if (showAlbumMode) {
+                    if (albumFolders.isNotEmpty()) {
+                        val paths = albumFolders.map { it.first }
+                        val counts = albumFolders.map { it.second }
+                        val thumbs = albumFolders.map { it.third }
+                        adapter.updateData(paths, isAlbum = true, counts = counts)
+                        adapter.setAlbumThumbs(thumbs)
+                        recycler.layoutManager?.onRestoreInstanceState(localScrollState)
+                    } else {
+                        loadLocalImages()
+                    }
                 } else {
-                    showAlbumMode = true
-                    loadLocalImages()
+                    if (localImagesCache.isNotEmpty()) {
+                        adapter.updateData(localImagesCache, isAlbum = false)
+                        recycler.layoutManager?.onRestoreInstanceState(localScrollState)
+                    } else {
+                        showAlbumMode = true
+                        loadLocalImages()
+                    }
+                }
+            }
+            else -> {
+                // 本站相册
+                btnAddPath.visibility = View.GONE
+                btnToggleView.visibility = View.GONE
+                (recycler.layoutManager as GridLayoutManager).spanCount = 2
+                if (!siteAlbumMode && siteImages.isNotEmpty()) {
+                    adapter.updateData(siteImages, isAlbum = false)
+                    recycler.layoutManager?.onRestoreInstanceState(siteScrollState)
+                } else {
+                    siteAlbumMode = true
+                    if (siteLoaded) showSiteAlbums() else loadSiteAlbums()
                 }
             }
         }
@@ -228,7 +258,100 @@ class FunFragment : Fragment() {
                 showAlbumMode = true
                 loadLocalImages()
             }
+            else -> {
+                // 本站相册：重新拉相册列表
+                siteImages.clear()
+                siteAlbumMode = true
+                loadSiteAlbums()
+            }
         }
+    }
+
+    /* ---------------- 本站相册（站点 /photos.html 对应接口） ---------------- */
+
+    private fun apiGet(query: String): String? {
+        return try {
+            val conn = java.net.URL(EnvConfig.host + "/api_photos.php" + query)
+                .openConnection() as java.net.HttpURLConnection
+            conn.connectTimeout = 6000
+            conn.readTimeout = 12000
+            conn.setRequestProperty("User-Agent", "Seefox/1.0")
+            val code = conn.responseCode
+            val text = if (code in 200..299) {
+                conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            } else ""
+            conn.disconnect()
+            text
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun loadSiteAlbums() {
+        siteLoaded = false
+        Toast.makeText(requireContext(), "正在读取本站相册…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val text = apiGet("")
+            val ctx = context ?: return@Thread
+            handler.post {
+                if (!isAdded) return@post
+                val albums = try {
+                    org.json.JSONObject(text ?: "").optJSONArray("albums")
+                } catch (e: Exception) { null }
+                siteAlbumKeys.clear(); siteAlbumNames.clear()
+                siteAlbumCounts.clear(); siteAlbumCovers.clear()
+                if (albums != null) {
+                    for (i in 0 until albums.length()) {
+                        val o = albums.getJSONObject(i)
+                        siteAlbumKeys.add(o.optString("name"))
+                        siteAlbumNames.add(o.optString("name"))
+                        siteAlbumCounts.add(o.optInt("count"))
+                        siteAlbumCovers.add(o.optString("cover"))
+                    }
+                }
+                siteLoaded = text != null
+
+                siteAlbumMode = true
+                showSiteAlbums()
+                if (albums == null) {
+                    Toast.makeText(ctx, "相册读取失败，请检查网络", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showSiteAlbums() {
+        adapter.setSiteAlbums(siteAlbumKeys, siteAlbumNames, siteAlbumCounts, siteAlbumCovers)
+        if (siteAlbumKeys.isEmpty() && isAdded) {
+            Toast.makeText(requireContext(), "本站还没有相册", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun loadSiteAlbum(album: String) {
+        Toast.makeText(requireContext(), "加载「$album」…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val text = apiGet("?a=" + java.net.URLEncoder.encode(album, "UTF-8"))
+            val ctx = context ?: return@Thread
+            handler.post {
+                if (!isAdded) return@post
+                siteImages.clear()
+                val arr = try {
+                    org.json.JSONObject(text ?: "").optJSONArray("images")
+                } catch (e: Exception) { null }
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        siteImages.add(arr.getJSONObject(i).optString("url"))
+                    }
+                }
+                if (siteImages.isEmpty()) {
+                    Toast.makeText(ctx, "这个相册没有图片", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                siteAlbumMode = false
+                adapter.updateData(siteImages, isAlbum = false)
+                recycler.scrollToPosition(0)
+            }
+        }.start()
     }
 
     private fun loadLocalImages() {
@@ -343,6 +466,12 @@ class FunFragment : Fragment() {
     }
 
     fun onBackPressed(): Boolean {
+        if (currentTab == 2 && !siteAlbumMode) {
+            // 本站相册：从图片返回相册列表
+            siteAlbumMode = true
+            showSiteAlbums()
+            return true
+        }
         return if (currentTab == 1 && !showAlbumMode) {
             // 在图片模式，返回文件夹列表（用缓存，不重新扫描）
             showAlbumMode = true
@@ -575,7 +704,11 @@ class FunFragment : Fragment() {
         val btnPrev = dialogView.findViewById<TextView>(R.id.btnPrev)
         val btnNext = dialogView.findViewById<TextView>(R.id.btnNext)
 
-        val currentList = if (currentTab == 0) urls else localImages
+        val currentList = when (currentTab) {
+            0 -> urls
+            1 -> localImages
+            else -> siteImages
+        }
         val startIndex = currentList.indexOf(url).coerceAtLeast(0)
 
         val pagerAdapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -595,8 +728,11 @@ class FunFragment : Fragment() {
                 if (currentTab == 0) {
                     val bigUrl = imgPath.replace("/400/300", "/1080/1920")
                     Glide.with(ctx).load(bigUrl).into(iv)
-                } else {
+                } else if (currentTab == 1) {
                     Glide.with(ctx).load(android.net.Uri.fromFile(File(imgPath))).into(iv)
+                } else {
+                    // 本站相册：直接加载原图
+                    Glide.with(ctx).load(imgPath).into(iv)
                 }
             }
             override fun getItemCount() = currentList.size
@@ -668,12 +804,37 @@ class FunFragment : Fragment() {
             private const val TYPE_IMAGE = 1
             private const val TYPE_ALBUM = 2
             private const val TYPE_LIST = 3
+            private const val TYPE_SITE_ALBUM = 4
+        }
+
+        // 本站相册（远端相册卡片）
+        private var siteAlbumMode = false
+        private var siteKeys: List<String> = emptyList()
+        private var siteNames: List<String> = emptyList()
+        private var siteCounts: List<Int> = emptyList()
+        private var siteCovers: List<String> = emptyList()
+
+        /** 切换到「本站相册」列表 */
+        fun setSiteAlbums(keys: List<String>, names: List<String>, counts: List<Int>, covers: List<String>) {
+            siteKeys = keys.toList()
+            siteNames = names.toList()
+            siteCounts = counts.toList()
+            siteCovers = covers.toList()
+            siteAlbumMode = true
+            notifyDataSetChanged()
+        }
+
+        fun setSiteAlbumMode(on: Boolean) {
+            if (siteAlbumMode == on) return
+            siteAlbumMode = on
+            notifyDataSetChanged()
         }
 
         fun updateData(newItems: List<String>, isAlbum: Boolean = false, counts: List<Int> = emptyList()) {
             items = newItems
             isAlbumMode = isAlbum
             albumCounts = counts
+            siteAlbumMode = false
             notifyDataSetChanged()
         }
 
@@ -694,6 +855,7 @@ class FunFragment : Fragment() {
 
         override fun getItemViewType(position: Int): Int {
             return when {
+                siteAlbumMode -> TYPE_SITE_ALBUM
                 isAlbumMode -> TYPE_ALBUM
                 listViewMode -> TYPE_LIST
                 else -> TYPE_IMAGE
@@ -702,6 +864,11 @@ class FunFragment : Fragment() {
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
             return when (viewType) {
+                TYPE_SITE_ALBUM -> {
+                    val view = LayoutInflater.from(parent.context)
+                        .inflate(R.layout.item_site_album, parent, false)
+                    object : RecyclerView.ViewHolder(view) {}
+                }
                 TYPE_ALBUM -> {
                     val view = LayoutInflater.from(parent.context)
                         .inflate(R.layout.item_path_chooser, parent, false)
@@ -726,7 +893,22 @@ class FunFragment : Fragment() {
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            val url = items[position]
+            val url = items.getOrElse(position) { "" }
+            if (getItemViewType(position) == TYPE_SITE_ALBUM) {
+                val view = holder.itemView
+                val nameView = view.findViewById<TextView>(R.id.albumName)
+                val countView = view.findViewById<TextView>(R.id.albumCount)
+                val thumbView = view.findViewById<ImageView>(R.id.albumThumb)
+                nameView.text = siteNames.getOrElse(position) { "" }
+                val cnt = siteCounts.getOrElse(position) { 0 }
+                countView.text = "$cnt 张图片"
+                val cover = siteCovers.getOrElse(position) { "" }
+                if (cover.isNotEmpty()) {
+                    Glide.with(thumbView.context).load(cover).centerCrop().into(thumbView)
+                }
+                view.setOnClickListener { onClick(siteKeys.getOrElse(position) { "" }) }
+                return
+            }
             when (getItemViewType(position)) {
                 TYPE_ALBUM -> {
                     val view = holder.itemView
@@ -783,6 +965,6 @@ class FunFragment : Fragment() {
             }
         }
 
-        override fun getItemCount() = items.size
+        override fun getItemCount() = if (siteAlbumMode) siteKeys.size else items.size
     }
 }
