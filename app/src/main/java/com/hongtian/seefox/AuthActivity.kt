@@ -93,7 +93,8 @@ class AuthActivity : AppCompatActivity() {
         }
         if (avatar.isNotBlank()) {
             val url = if (avatar.startsWith("http")) avatar else EnvConfig.host + "/" + avatar.trimStart('/')
-            prefs.edit().putString("avatar_url", url).apply()
+            prefs.edit().putString("avatar_url", url)
+                .putLong("avatar_ver", System.currentTimeMillis()).apply()
         }
     }
 }

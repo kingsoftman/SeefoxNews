@@ -45,8 +45,8 @@
                         <TextView android:id="@+id/nicknameText" android:layout_width="wrap_content" android:layout_height="wrap_content"
                             android:text="小书包" android:textSize="20sp" android:textStyle="bold"
                             android:textColor="@color/text_primary"/>
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                            android:text=" 本地账号" android:textSize="11sp"
+                        <TextView android:id="@+id/accountBadge" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:text="本地账号" android:textSize="11sp"
                             android:background="#FFD700" android:textColor="#5D4037"
                             android:paddingStart="6dp" android:paddingEnd="6dp"
                             android:paddingTop="2dp" android:paddingBottom="2dp"

@@ -90,7 +90,17 @@ class MeFragment : Fragment() {
         val token = prefs.getString("token", "") ?: ""
         if (token.isBlank()) return
         ApiClient.fetchMe(token) { o ->
-            if (!isAdded || o == null || o.optInt("ok") != 1) return@fetchMe
+            if (!isAdded || o == null) return@fetchMe
+            if (o.optInt("ok") != 1) {
+                // token 失效：本地不再假装已登录，引导重新登录
+                val msg = o.optString("msg")
+                if (msg.contains("token")) {
+                    prefs.edit().remove("token").remove("account_username")
+                        .remove("invite_code").remove("invite_count").apply()
+                    refreshAccountUi()
+                }
+                return@fetchMe
+            }
             val uname = o.optString("username")
             prefs.edit()
                 .putString("account_username", uname)
@@ -119,8 +129,13 @@ class MeFragment : Fragment() {
             val av = o.optString("avatar").trim()
             if (av.isNotBlank()) {
                 val url = if (av.startsWith("http")) av else EnvConfig.host + "/" + av.trimStart('/')
-                if (url != prefs.getString("avatar_url", "")) {
-                    prefs.edit().putString("avatar_url", url).apply()
+                // 同路径换图时 URL 不变，用服务端文件时间戳判断是否换了
+                val ts = o.optLong("avatar_ts", 0L)
+                val oldTs = prefs.getLong("avatar_ts", 0L)
+                if (url != prefs.getString("avatar_url", "") || (ts > 0 && ts != oldTs)) {
+                    prefs.edit().putString("avatar_url", url)
+                        .putLong("avatar_ts", ts)
+                        .putLong("avatar_ver", if (ts > 0) ts else System.currentTimeMillis()).apply()
                     DBHelper.getInstance(requireContext()).setProfile("avatar_url", url)
                     uiChanged = true
                 }
@@ -136,6 +151,10 @@ class MeFragment : Fragment() {
         val username = prefs.getString("account_username", "") ?: ""
         v.findViewById<TextView>(R.id.accountState)?.text =
             if (username.isBlank()) "未登录 ›" else "$username ›"
+
+        // 徽标跟着登录状态走，不再固定写「本地账号」
+        v.findViewById<TextView>(R.id.accountBadge)?.text =
+            if (username.isBlank()) "本地账号" else "已登录"
 
         val unread = DBHelper.getInstance(requireContext()).countUnreadNotices()
         v.findViewById<TextView>(R.id.msgBadge)?.text =
@@ -186,8 +205,10 @@ class MeFragment : Fragment() {
             .show()
     }
 
-    /** 从站点拉回昵称 / 头像，换机后资料还在 */
+    /** 从站点拉回昵称 / 头像，换机后资料还在（未登录时才用设备维度资料） */
     private fun pullProfile() {
+        // 已登录：昵称/头像以账号（网站会员）为准，别让设备维度的旧昵称盖回去
+        if ((prefs.getString("token", "") ?: "").isNotBlank()) return
         ApiClient.fetchProfile(requireContext()) { nick, avatar ->
             if (!isAdded) return@fetchProfile
             if (!nick.isNullOrBlank() && nick != prefs.getString("nickname", "")) {
@@ -238,14 +259,18 @@ class MeFragment : Fragment() {
         val letter = v.findViewById<TextView>(R.id.avatarLetter)
         val path = prefs.getString("avatar_path", null)
         val remote = prefs.getString("avatar_url", null)
-        if (path != null && File(path).exists()) {
+        val ver = prefs.getLong("avatar_ver", 0L)
+        // 账号头像（网站会员）优先：换机、网站改头像都能同步过来
+        if (!remote.isNullOrBlank()) {
+            img.visibility = View.VISIBLE
+            letter.visibility = View.GONE
+            Glide.with(this).load(remote)
+                .signature(com.bumptech.glide.signature.ObjectKey("$remote#$ver"))
+                .circleCrop().override(144, 144).into(img)
+        } else if (path != null && File(path).exists()) {
             img.visibility = View.VISIBLE
             letter.visibility = View.GONE
             Glide.with(this).load(File(path)).circleCrop().override(144, 144).into(img)
-        } else if (!remote.isNullOrBlank()) {
-            img.visibility = View.VISIBLE
-            letter.visibility = View.GONE
-            Glide.with(this).load(remote).circleCrop().override(144, 144).into(img)
         } else {
             img.visibility = View.GONE
             letter.visibility = View.VISIBLE
