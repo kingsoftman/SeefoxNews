@@ -26,6 +26,7 @@ class CommentAdapter(
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val content: TextView = v.findViewById(R.id.tvContent)
         val meta: TextView = v.findViewById(R.id.tvMeta)
+        val reply: TextView = v.findViewById(R.id.replyBtn)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH =
@@ -57,7 +58,12 @@ class CommentAdapter(
                       else "${c["username"] ?: "我"}  ·  $time"
         onClick?.let { h.itemView.setOnClickListener { it(c) } }
         onLongClick?.let { h.itemView.setOnLongClickListener { it(c); true } }
-        onReply?.let { h.itemView.setOnClickListener { it(c) } }
+        if (onReply != null) {
+            h.reply.visibility = View.VISIBLE
+            h.reply.setOnClickListener { onReply.invoke(c) }
+        } else {
+            h.reply.visibility = View.GONE
+        }
     }
 
     fun submit(list: List<Map<String, String>>) {
