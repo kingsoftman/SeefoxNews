@@ -71,13 +71,24 @@ class CommentsActivity : AppCompatActivity() {
         empty = findViewById(R.id.emptyText)
 
         input = findViewById(R.id.commentInput)
+        val prefs = getSharedPreferences("seefox_prefs", MODE_PRIVATE)
+        if ((prefs.getString("token", "") ?: "").isBlank()) {
+            input.hint = "登录账号后才能评论，点击输入框去登录"
+            input.isFocusable = false
+            input.isFocusableInTouchMode = false
+            input.setOnClickListener { askLogin() }
+        }
         findViewById<TextView>(R.id.sendBtn).setOnClickListener {
+            if ((prefs.getString("token", "") ?: "").isBlank()) {
+                askLogin()
+                return@setOnClickListener
+            }
             val text = input.text.toString().trim()
             if (text.isEmpty()) {
                 Toast.makeText(this, "写点内容再发吧", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            val name = getSharedPreferences("seefox_prefs", MODE_PRIVATE).getString("nickname", "小书包") ?: "小书包"
+            val name = prefs.getString("nickname", "小书包") ?: "小书包"
             val localId = DBHelper.getInstance(this).addComment(articleTitle, text, name)
             input.setText("")
             load()
@@ -93,6 +104,17 @@ class CommentsActivity : AppCompatActivity() {
 
         load()
         loadRemote()
+    }
+
+    private fun askLogin() {
+        AlertDialog.Builder(this)
+            .setTitle("登录后才能评论")
+            .setMessage("评论会同时显示在网站文章页，需要绑定一个账号。")
+            .setPositiveButton("去登录") { _, _ ->
+                startActivity(android.content.Intent(this, AuthActivity::class.java))
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun load() {
