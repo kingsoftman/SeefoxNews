@@ -19,7 +19,8 @@ class CommentAdapter(
     private val items: MutableList<Map<String, String>>,
     private val showTitle: Boolean,
     private val onClick: ((Map<String, String>) -> Unit)? = null,
-    private val onLongClick: ((Map<String, String>) -> Unit)? = null
+    private val onLongClick: ((Map<String, String>) -> Unit)? = null,
+    private val onReply: ((Map<String, String>) -> Unit)? = null
 ) : RecyclerView.Adapter<CommentAdapter.VH>() {
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -34,13 +35,29 @@ class CommentAdapter(
 
     override fun onBindViewHolder(h: VH, position: Int) {
         val c = items[position]
-        h.content.text = c["content"] ?: ""
+        val depth = c["depth"]?.toIntOrNull() ?: 0
+        val dp = h.itemView.resources.displayMetrics.density
+        val base = (16 * dp).toInt()
+        val step = (20 * dp).toInt()
+        h.itemView.setPadding(base + depth * step, base, base, base)
+
+        val replyTo = c["reply_to"] ?: ""
+        h.content.text = if (depth > 0 && replyTo.isNotBlank())
+            "回复 @$replyTo：${c["content"] ?: ""}" else (c["content"] ?: "")
+        h.content.setTextColor(
+            androidx.core.content.ContextCompat.getColor(
+                h.itemView.context,
+                if (depth > 0) R.color.text_secondary else R.color.text_primary
+            )
+        )
         val time = c["created_at"]?.toLongOrNull()?.let {
             SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(it))
         } ?: ""
-        h.meta.text = if (showTitle) "${c["title"] ?: ""}  ·  $time" else "${c["username"] ?: "我"}  ·  $time"
+        h.meta.text = if (showTitle) "${c["title"] ?: ""}  ·  $time"
+                      else "${c["username"] ?: "我"}  ·  $time"
         onClick?.let { h.itemView.setOnClickListener { it(c) } }
         onLongClick?.let { h.itemView.setOnLongClickListener { it(c); true } }
+        onReply?.let { h.itemView.setOnClickListener { it(c) } }
     }
 
     fun submit(list: List<Map<String, String>>) {
@@ -56,6 +73,15 @@ class CommentsActivity : AppCompatActivity() {
     private lateinit var adapter: CommentAdapter
     private lateinit var empty: TextView
     private lateinit var input: EditText
+    private lateinit var replyHint: TextView
+    private var replyKey: String = ""
+    private var replyName: String = ""
+
+    private fun clearReply() {
+        replyKey = ""
+        replyName = ""
+        if (::replyHint.isInitialized) replyHint.visibility = View.GONE
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,9 +92,21 @@ class CommentsActivity : AppCompatActivity() {
 
         val recycler = findViewById<RecyclerView>(R.id.recycler)
         recycler.layoutManager = LinearLayoutManager(this)
-        adapter = CommentAdapter(mutableListOf(), false)
+        adapter = CommentAdapter(mutableListOf(), false, onReply = { c ->
+            if ((getSharedPreferences("seefox_prefs", MODE_PRIVATE).getString("token", "") ?: "").isBlank()) {
+                askLogin()
+            } else {
+                replyKey = c["key"] ?: ""
+                replyName = c["username"] ?: "网友"
+                replyHint.text = "正在回复 @" + replyName + "  ✕"
+                replyHint.visibility = View.VISIBLE
+                input.requestFocus()
+            }
+        })
         recycler.adapter = adapter
         empty = findViewById(R.id.emptyText)
+        replyHint = findViewById(R.id.replyHint)
+        replyHint.setOnClickListener { clearReply() }
 
         input = findViewById(R.id.commentInput)
         val prefs = getSharedPreferences("seefox_prefs", MODE_PRIVATE)
@@ -89,12 +127,14 @@ class CommentsActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             val name = prefs.getString("nickname", "小书包") ?: "小书包"
+            val pk = replyKey
             val localId = DBHelper.getInstance(this).addComment(articleTitle, text, name)
             input.setText("")
+            clearReply()
             load()
             Toast.makeText(this, "评论已发布", Toast.LENGTH_SHORT).show()
             // 同步到站点，失败就留在本地等下次补传
-            ApiClient.postComment(this, articleTitle, text, name) { remoteId ->
+            ApiClient.postComment(this, articleTitle, text, name, pk) { remoteId ->
                 if (remoteId > 0) {
                     DBHelper.getInstance(this).markCommentSynced(localId, remoteId)
                     loadRemote()
@@ -123,14 +163,16 @@ class CommentsActivity : AppCompatActivity() {
         empty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
     }
 
-    /** 拉站点上这篇的评论，和本地还没传上去的合并显示 */
+    /** 拉站点评论（含网页评论）+ 本地待同步，按楼层压平成列表 */
     private fun loadRemote() {
         ApiClient.fetchComments(articleTitle) { arr ->
             if (arr == null) return@fetchComments
-            val remote = mutableListOf<Map<String, String>>()
+            val nodes = mutableListOf<Map<String, String>>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                remote.add(mapOf(
+                nodes.add(mapOf(
+                    "key" to o.optString("key"),
+                    "parent_key" to o.optString("parent_key"),
                     "content" to o.optString("content"),
                     "username" to o.optString("nickname").ifBlank { "网友" },
                     "created_at" to o.optLong("created_at").toString()
@@ -138,18 +180,41 @@ class CommentsActivity : AppCompatActivity() {
             }
             val pending = DBHelper.getInstance(this).getUnsyncedComments()
                 .filter { it.second == articleTitle }
-                .map {
+                .mapIndexed { i, c ->
                     mapOf(
-                        "content" to it.third,
+                        "key" to ("p$i"),
+                        "parent_key" to "",
+                        "content" to c.third,
                         "username" to (getSharedPreferences("seefox_prefs", MODE_PRIVATE)
                             .getString("nickname", "小书包") ?: "小书包") + "（待同步）",
                         "created_at" to System.currentTimeMillis().toString()
                     )
                 }
-            val merged = remote + pending
-            adapter.submit(merged)
-            empty.visibility = if (merged.isEmpty()) View.VISIBLE else View.GONE
+            val flat = flattenTree(nodes + pending)
+            adapter.submit(flat)
+            empty.visibility = if (flat.isEmpty()) View.VISIBLE else View.GONE
         }
+    }
+
+    /** 按 parent_key 组成楼层，深度优先压平，depth 用于缩进，reply_to 用于「回复 @谁」 */
+    private fun flattenTree(nodes: List<Map<String, String>>): List<Map<String, String>> {
+        val byKey = nodes.filter { it["key"].orEmpty().isNotBlank() }.associateBy { it["key"]!! }
+        val children = mutableMapOf<String, MutableList<Map<String, String>>>()
+        val roots = mutableListOf<Map<String, String>>()
+        for (n in nodes) {
+            val p = n["parent_key"].orEmpty()
+            if (p.isBlank() || !byKey.containsKey(p)) roots.add(n)
+            else children.getOrPut(p) { mutableListOf() }.add(n)
+        }
+        val out = mutableListOf<Map<String, String>>()
+        fun walk(n: Map<String, String>, depth: Int, replyTo: String) {
+            if (depth > 4) return
+            out.add(n + mapOf("depth" to depth.toString(), "reply_to" to replyTo))
+            val kids = children[n["key"]].orEmpty().sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }
+            for (k in kids) walk(k, depth + 1, n["username"] ?: "")
+        }
+        for (r in roots.sortedBy { it["created_at"]?.toLongOrNull() ?: 0L }) walk(r, 0, "")
+        return out
     }
 }
 

@@ -163,13 +163,15 @@ object ApiClient {
         }.start()
     }
 
-    fun postComment(ctx: Context, title: String, content: String, nickname: String, cb: (Long) -> Unit) {
+    fun postComment(ctx: Context, title: String, content: String, nickname: String,
+                    parentKey: String = "", cb: (Long) -> Unit) {
         Thread {
             val body = JSONObject().apply {
                 put("device_id", deviceId(ctx))
                 put("title", title)
                 put("content", content)
                 put("nickname", nickname)
+                if (parentKey.isNotBlank()) put("parent_key", parentKey)
                 // 带账号 token，站点据此把评论同步到网页文章评论区
                 put("token", ctx.getSharedPreferences("seefox_prefs", Context.MODE_PRIVATE)
                     .getString("token", "") ?: "")

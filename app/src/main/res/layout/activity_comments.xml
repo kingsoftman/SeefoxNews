@@ -65,33 +65,51 @@
         android:id="@+id/inputBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:padding="10dp"
+        android:orientation="vertical"
         android:background="@color/bg_card">
 
-        <EditText
-            android:id="@+id/commentInput"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:hint="说点什么…"
-            android:textColorHint="@color/text_secondary"
-            android:textColor="@color/text_primary"
-            android:textSize="14sp"
-            android:background="@null"
-            android:maxLines="4"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"/>
-
         <TextView
-            android:id="@+id/sendBtn"
-            android:layout_width="wrap_content"
+            android:id="@+id/replyHint"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="发送"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            android:textColor="@color/text_primary"
-            android:padding="10dp"/>
+            android:text="正在回复 @网友  ✕"
+            android:textSize="12sp"
+            android:textColor="@color/accent"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:paddingTop="8dp"
+            android:visibility="gone"/>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:padding="10dp">
+
+            <EditText
+                android:id="@+id/commentInput"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="说点什么…"
+                android:textColorHint="@color/text_secondary"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:background="@null"
+                android:maxLines="4"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"/>
+
+            <TextView
+                android:id="@+id/sendBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="发送"
+                android:textSize="14sp"
+                android:textStyle="bold"
+                android:textColor="@color/text_primary"
+                android:padding="10dp"/>
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>
